@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+backend/generated_assets/
+backend/generated_audio/
+*.pyc
+*.tsbuildinfo
+.DS_Store
