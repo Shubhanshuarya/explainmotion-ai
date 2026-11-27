@@ -1,0 +1,11 @@
+# Architecture
+
+React/Vite client → FastAPI → provider factory → DemoProvider or OpenAI provider. The OpenAI provider uses the Responses API for validated storyboard structure, the Images API for one prompt-addressed illustration per scene, and the Speech API for scene narration. Image files are cached in `VISUAL_ASSET_DIR` and served from `/assets/{assetId}.png`; WAV audio and metadata are cached in `NARRATION_ASSET_DIR` and served from `/audio/{assetId}.wav`. The frontend receives only asset IDs, URLs, and playback metadata, never API credentials. DemoProvider skips all OpenAI calls and uses browser-native speech.
+
+Both providers generate five scenes in a fixed order: understanding the user's goal, planning execution steps, selecting and calling tools, evaluating results, and delivering the final response. The OpenAI provider validates exact stage titles and order; scene explanations and visuals remain source-grounded.
+
+`visual_composer.py` selects a diagram layout from each scene's visual type: process flow, architecture, data flow, timeline, comparison, or sequence diagram. The client overlays editable text, annotations, SVG paths, and animations over the generated illustration. Image status is included in each scene, and unchanged prompts reuse their cached asset. Individual scene illustration regeneration is available independently from storyboard regeneration.
+
+The provider boundary isolates model-specific code. Add another provider by implementing `StoryboardProvider` and selecting it in `provider_factory.py`. Keep credentials server-side and persist both `VISUAL_ASSET_DIR` and `NARRATION_ASSET_DIR` when deploying.
+
+`SpeechProvider` in `providers/speech.py` isolates audio synthesis from the storyboard and frontend playback contract. `NarrationAudioGenerator` stores validated WAV files and scene/text/voice/duration metadata, reuses unchanged assets, and forces a new asset only when a user explicitly regenerates a scene. Audio playback stays in the browser using the stable URL and duration metadata. OpenAI's current Speech API TTS models are scheduled to shut down January 6, 2027; replacing the speech adapter is required before then. The documented `gpt-realtime-2.1-mini` successor uses the Realtime API and is not a drop-in Speech API model.

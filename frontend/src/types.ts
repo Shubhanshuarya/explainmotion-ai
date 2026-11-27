@@ -1,0 +1,70 @@
+export type MotionType = 'fade-in' | 'fade-out' | 'slide-in' | 'slide-out' | 'scale-in' | 'zoom-in' | 'zoom-out' | 'character-move' | 'arrow-move' | 'path-draw' | 'highlight' | 'emphasis' | 'pulse' | 'flow';
+export type AnimationInstruction = {
+  type: MotionType;
+  duration: number;
+  delay: number;
+  direction: 'left' | 'right' | 'up' | 'down';
+  distance: number;
+  loop: boolean;
+};
+export type ElementRole = 'actor' | 'transaction' | 'service' | 'data' | 'decision' | 'model' | 'output' | 'metric' | 'component';
+export type ScenePosition = { x: number; y: number };
+export type VisualType = 'user-flow' | 'architecture' | 'process-flow' | 'data-flow' | 'timeline' | 'comparison' | 'sequence-diagram' | 'summary';
+export type VisualAssetStatus = 'disabled' | 'pending' | 'ready' | 'stale' | 'failed';
+export type VisualAsset = { assetId: string; url: string; contentType: 'image/png'; animations: AnimationInstruction[] };
+export type NarrationAudioStatus = 'disabled' | 'pending' | 'ready' | 'stale' | 'failed';
+export type NarrationAudio = {
+  sceneId: string;
+  narrationText: string;
+  voiceId: string;
+  assetId: string | null;
+  audioAssetUrl: string | null;
+  audioDuration: number;
+  generationStatus: NarrationAudioStatus;
+  generationError: string | null;
+};
+export type NarrationVoice = { id: string; name: string };
+export type NarrationVoiceOptions = { defaultVoice: string; voices: NarrationVoice[] };
+export type SceneElement = {
+  id: string;
+  type: string;
+  label: string;
+  role: ElementRole;
+  position?: ScenePosition | null;
+  animations: AnimationInstruction[];
+  pathData?: string | null;
+};
+export type SceneAnnotation = {
+  id: string;
+  text: string;
+  position: ScenePosition;
+  kind: 'note' | 'highlight' | 'warning';
+  animations: AnimationInstruction[];
+};
+export type SceneConnection = {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  label: string;
+  pathData?: string | null;
+  animations: AnimationInstruction[];
+};
+export type Scene = {
+  id: string;
+  order: number;
+  title: string;
+  narration: string;
+  visualPrompt: string;
+  visualType: VisualType;
+  duration: number;
+  animation: string;
+  transition: AnimationInstruction;
+  elements: SceneElement[];
+  connections: SceneConnection[];
+  annotations: SceneAnnotation[];
+  visualAsset: VisualAsset | null;
+  imageGenerationStatus: VisualAssetStatus;
+  imageGenerationError: string | null;
+  narrationAudio: NarrationAudio | null;
+};
+export type Storyboard = { id: string; title: string; description: string; targetAudience: string; totalDuration: number; scenes: Scene[] };

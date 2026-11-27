@@ -1,0 +1,3 @@
+from app.services.storyboard_generator import StoryboardGenerator
+
+OpenAICompatibleProvider = StoryboardGenerator
