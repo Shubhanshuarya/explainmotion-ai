@@ -25,7 +25,11 @@ class FakeLLM:
         if tpl == "stage":
             lesson["actors"] = [{"id": "a1", "label": "Ball", "emoji": "⚽", "keyframes": [{"t": 0, "x": 20, "y": 60}, {"t": 1, "x": 80, "y": 60}]}]
             lesson["arrows"] = [{"id": "r1", "actorId": "a1", "dx": 1, "dy": 0, "label": "Push", "start": 0.1, "end": 0.6}]
-        return SceneContent(narration="A push makes the ball roll faster and faster across the floor.", lesson=Lesson(**lesson))
+        return SceneContent(
+            narration="A push makes the ball roll faster and faster across the floor.",
+            videoScript="A push makes the ball roll faster.",
+            lesson=Lesson(**lesson, explain="More push means more speed.", example="Kicking a football harder."),
+        )
 
 
 def test_outline_then_storyboard_pipeline():
@@ -37,11 +41,13 @@ def test_outline_then_storyboard_pipeline():
     assert [s.lesson.template for s in board.scenes] == ["hook", "stage", "recap"]
     assert all(5 <= s.duration <= 10 for s in board.scenes)
     assert board.scenes[1].lesson.arrows[0].actorId == "a1"
+    assert board.scenes[1].videoScript == "A push makes the ball roll faster."
+    assert board.scenes[1].lesson.explain and board.scenes[1].lesson.example
 
 
 def test_duration_bounds():
     assert duration_for_narration("hi") == 5
-    assert duration_for_narration("word " * 100) == 12
+    assert duration_for_narration("word " * 100) == 40 and duration_for_narration("word " * 60) == 26
 
 
 def test_api_outline_generate_and_library(tmp_path, monkeypatch):

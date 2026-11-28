@@ -184,6 +184,8 @@ export type Lesson = {
   headline: string;
   subline: string;
   formula: string | null;
+  explain: string;
+  example: string;
   takeaway: string;
   items: LessonItem[];
   actors: LessonActor[];
@@ -230,6 +232,7 @@ export type Scene = {
   imageGenerationError: string | null;
   narrationAudio: NarrationAudio | null;
   lesson?: Lesson | null;
+  videoScript?: string | null;
 };
 export type Storyboard = { id: string; title: string; description: string; targetAudience: string; totalDuration: number; scenes: Scene[]; resultId?: string | null; teachingLevel?: string; presenter?: string; setting?: string };
 
@@ -256,6 +259,7 @@ export type LoadedResult = {
   script?: MasterScript | null;
   fullScript?: FullScript | null;
   fullVideo?: FullVideoManifest | null;
+  quiz?: Quiz | null;
 };
 
 export type SceneScript = { sceneId: string; title: string; clipSeconds: number; spokenScript: string; visualPrompt: string };
@@ -282,3 +286,6 @@ export type FullVideoManifest = {
   joined?: boolean;
   warning?: string | null;
 };
+
+export type QuizQuestion = { id: string; question: string; options: string[]; answerIndex: number; explanation: string; sceneId: string | null };
+export type Quiz = { title: string; questions: QuizQuestion[]; generatedAt: string };

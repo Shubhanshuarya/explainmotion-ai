@@ -32,9 +32,10 @@ import {
 import { ScenePreview } from './ScenePreview';
 import { FlowStep } from './FlowStep';
 import { OutlineEditor } from './OutlineEditor';
+import { QuizPanel } from './QuizPanel';
 import { VideoStudio } from './VideoStudio';
 import { Library } from './Library';
-import type { FullScript, FullVideoManifest, MasterScript } from './types';
+import type { FullScript, FullVideoManifest, MasterScript, Quiz } from './types';
 import { LessonEditor } from './LessonEditor';
 import {
   getSceneStartFrame,
@@ -98,6 +99,7 @@ export default function App() {
   const [loadedVideos, setLoadedVideos] = useState<Record<string, string>>({});
   const [loadedPresenter, setLoadedPresenter] = useState<string | null>(null);
   const [loadedMaster, setLoadedMaster] = useState<MasterScript | null>(null);
+  const [loadedQuiz, setLoadedQuiz] = useState<Quiz | null>(null);
   const [loadedScript, setLoadedScript] = useState<FullScript | null>(null);
   const [loadedVideo, setLoadedVideo] = useState<FullVideoManifest | null>(null);
   const [selected, setSelected] = useState('');
@@ -375,6 +377,7 @@ export default function App() {
       setLoadedVideos(result.videos);
       setLoadedPresenter(result.presenterImage ?? null);
       setLoadedMaster(result.script ?? null);
+      setLoadedQuiz(result.quiz ?? null);
       setLoadedScript(result.fullScript ?? null);
       setLoadedVideo(result.fullVideo ?? null);
       setOutline(result.storyboard ? null : result.outline);
@@ -396,6 +399,10 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [board]);
 
+  function adoptResultId(resultId: string) {
+    setBoard((current) => (current && !current.resultId ? { ...current, resultId } : current));
+  }
+
   async function plan() {
     setBusy(true);
     setError('');
@@ -406,6 +413,7 @@ export default function App() {
       setLoadedVideos({});
       setLoadedPresenter(null);
       setLoadedMaster(null);
+      setLoadedQuiz(null);
       setLoadedScript(null);
       setLoadedVideo(null);
     } catch (cause) {
@@ -772,8 +780,8 @@ export default function App() {
             <div className="field">
               <label>VIDEO LENGTH</label>
               <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
-                <option value={30}>30 seconds</option><option value={45}>45 seconds</option><option value={60}>60 seconds</option>
-                <option value={90}>90 seconds</option><option value={120}>2 minutes</option>
+                <option value={60}>1 minute</option>
+                <option value={90}>90 seconds</option><option value={120}>2 minutes</option><option value={180}>3 minutes</option><option value={300}>5 minutes</option>
               </select>
             </div>
             <button className="primary full" disabled={busy || source.trim().length < 20} onClick={plan}>
@@ -842,6 +850,17 @@ export default function App() {
                       <input value={active.title} onChange={(event) => patchScene({ title: event.target.value })} />
                       <label>NARRATION</label>
                       <textarea className="narration" value={active.narration} onChange={(event) => patchScene({ narration: event.target.value })} />
+                      {active.lesson && (
+                        <>
+                          <label>SHORT SCRIPT FOR THE AI VIDEO (ABOUT 30 WORDS, ONE 15 s CLIP)</label>
+                          <textarea
+                            className="visual-input"
+                            value={active.videoScript ?? ''}
+                            placeholder="Leave empty to use the first sentences of the narration."
+                            onChange={(event) => patchScene({ videoScript: event.target.value || null })}
+                          />
+                        </>
+                      )}
                       <label>VISUAL DESCRIPTION</label>
                       <textarea className="visual-input" value={active.visualPrompt} onChange={(event) => patchScene({ visualPrompt: event.target.value })} />
                       {active.lesson && <LessonEditor lesson={active.lesson} onChange={(lesson) => patchScene({ lesson })} />}
@@ -1112,18 +1131,9 @@ export default function App() {
                 <div className="studio">
                   <FlowStep
                     n="03"
-                    title="Explainer preview"
-                    subtitle="Plays your scenes with the voice-over. Free and instant, nothing is sent to Gemini."
-                    actions={<span className="pill">plays with voice-over</span>}
-                  >
-                    <ScenePreview board={board} activeId={active?.id || ''} onActiveChange={selectScene} />
-                  </FlowStep>
-                  <FlowStep
-                    n="04"
                     title="AI video"
                     subtitle="Turn the lesson into a real animated video with Gemini. It only runs when you click and confirm."
                     actions={<span className="pill pill-warm">paid · on request</span>}
-                    last
                   >
                     <VideoStudio
                       key={`studio-${viewKey}`}
@@ -1134,8 +1144,25 @@ export default function App() {
                       loadedMaster={loadedMaster}
                       loadedScript={loadedScript}
                       loadedVideo={loadedVideo}
-                      onResultId={(resultId) => setBoard((current) => (current && !current.resultId ? { ...current, resultId } : current))}
+                      onResultId={adoptResultId}
                     />
+                  </FlowStep>
+                  <FlowStep
+                    n="04"
+                    title="Explainer video"
+                    subtitle="Your lesson, scene by scene, with a voice that explains each idea. Free and instant, nothing is sent to Gemini."
+                    actions={<span className="pill">plays with voice-over</span>}
+                  >
+                    <ScenePreview board={board} activeId={active?.id || ''} onActiveChange={selectScene} />
+                  </FlowStep>
+                  <FlowStep
+                    n="05"
+                    title="Quiz"
+                    subtitle="Check what was learned with a few simple questions about this lesson."
+                    actions={<span className="pill">5 to 10 questions</span>}
+                    last
+                  >
+                    <QuizPanel key={`quiz-${viewKey}`} board={board} initialQuiz={loadedQuiz} onResultId={adoptResultId} />
                   </FlowStep>
                 </div>
               </>

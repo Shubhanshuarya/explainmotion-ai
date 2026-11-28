@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Clapperboard, FileText, Film, Info, Loader2, Save } from 'lucide-react';
-import { generateFullScript, generateFullVideo, getAssetUrl, getVideoConfig, saveFullScript } from './api';
+import { Clapperboard, FileText, Film, Info, Link2, Loader2, Save } from 'lucide-react';
+import { generateFullScript, generateFullVideo, getAssetUrl, getVideoConfig, mergeFullVideo, saveFullScript } from './api';
 import { PartsPlayer } from './PartsPlayer';
 import type { FullScript, FullVideoManifest, Storyboard } from './types';
 
@@ -36,6 +36,7 @@ export function FullVideoPanel({
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [joining, setJoining] = useState(false);
   const [model, setModel] = useState('');
 
   useEffect(() => {
@@ -81,7 +82,7 @@ export function FullVideoPanel({
     const ok = window.confirm(
       `Generate the draft video (360p, ${script.totalSeconds} seconds)${model ? ` with ${model}` : ''}?\n\n` +
       (split.length > 1
-        ? `Gemini makes at most 15 seconds per call, so this is ${split.length} videos of ${split.join(' s and ')} s that play one after another (${split.length} paid calls).\n`
+        ? `Gemini makes at most 15 seconds per call, so this is ${split.length} videos of ${split.join(' s and ')} s that are joined into one video afterwards (${split.length} paid calls).\n`
         : 'This is a single paid call.\n') +
       `Estimated cost: roughly $${estimate}.\nIt runs only because you clicked the button.`,
     );
@@ -96,6 +97,20 @@ export function FullVideoPanel({
       setError(cause instanceof Error ? cause.message : 'Video generation failed.');
     } finally {
       setRendering(false);
+    }
+  }
+
+  async function joinParts() {
+    if (!board.resultId) return;
+    setJoining(true);
+    setError('');
+    try {
+      const manifest = await mergeFullVideo(board.resultId);
+      setVideo(manifest);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not join the videos.');
+    } finally {
+      setJoining(false);
     }
   }
 
@@ -123,9 +138,9 @@ export function FullVideoPanel({
             <select id="fv-length" className="f-select" value={seconds} onChange={(event) => setSeconds(Number(event.target.value))}>
               <option value={10}>10 seconds</option>
               <option value={15}>15 seconds · one video</option>
-              <option value={20}>20 seconds · two videos</option>
-              <option value={25}>25 seconds · two videos</option>
-              <option value={30}>30 seconds · two videos of 15 s</option>
+              <option value={20}>20 seconds · two parts, joined</option>
+              <option value={25}>25 seconds · two parts, joined</option>
+              <option value={30}>30 seconds · 15 s + 15 s, joined</option>
             </select>
           </div>
           <div style={{ alignSelf: 'flex-end' }}>
@@ -140,7 +155,7 @@ export function FullVideoPanel({
           <span>
             Gemini makes at most 15 seconds per call. {seconds <= 15
               ? <>This length is <b>one video</b> from one call.</>
-              : <>{seconds} seconds becomes <b>two videos of {split.join(' s and ')} s</b> that play one after another.</>}{' '}
+              : <>{seconds} seconds is made as <b>two videos of {split.join(' s and ')} s</b> that are <b>joined into one video</b> automatically.</>}{' '}
             You still write and edit just one script and one prompt.
           </span>
         </p>
@@ -217,10 +232,18 @@ export function FullVideoPanel({
                   </div>
                 )}
                 <PartsPlayer parts={video.parts} />
+                {video.parts.length > 1 && (
+                  <div className="row">
+                    <button className="btn btn-soft" disabled={joining} onClick={joinParts}>
+                      {joining ? <Loader2 className="spin" size={15} /> : <Link2 size={15} />} Join into one video
+                    </button>
+                    <span className="muted" style={{ fontSize: 11.5 }}>Free and instant. Nothing is sent to Gemini, and your parts are kept.</span>
+                  </div>
+                )}
                 {video.warning && <p className="note note-warn" role="alert">{video.warning}</p>}
                 <p className="note note-ok">
                   <Clapperboard size={14} />
-                  <span>Draft quality · {video.totalSeconds}s · saved in the Library and in generated_videos.</span>
+                  <span>Draft quality · {video.totalSeconds}s · {video.parts.length === 1 ? 'one video file' : 'plays one after another'} · saved in the Library and in generated_videos.</span>
                 </p>
               </div>
             ) : (

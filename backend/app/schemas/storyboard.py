@@ -348,6 +348,8 @@ class Lesson(BaseModel):
     headline: str = Field(max_length=90)
     subline: str = Field(default="", max_length=160)
     formula: str | None = Field(default=None, max_length=80)
+    explain: str = Field(default="", max_length=240)
+    example: str = Field(default="", max_length=200)
     takeaway: str = Field(default="", max_length=140)
     items: list[LessonItem] = Field(default_factory=list, max_length=6)
     actors: list[LessonActor] = Field(default_factory=list, max_length=4)
@@ -388,6 +390,7 @@ class Scene(BaseModel):
     imageGenerationError: str | None = None
     narrationAudio: NarrationAudio | None = None
     lesson: Lesson | None = None
+    videoScript: str | None = None
 
     @model_validator(mode="after")
     def add_legacy_element_animations(self):

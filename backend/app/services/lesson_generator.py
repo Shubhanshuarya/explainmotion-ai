@@ -20,7 +20,7 @@ from app.schemas.storyboard import (
 )
 
 MIN_SCENE_SECONDS = 5
-MAX_SCENE_SECONDS = 12
+MAX_SCENE_SECONDS = 40
 WORDS_PER_SECOND = 2.4
 
 _OUTLINE_INSTRUCTIONS = """You are an award-winning teacher and explainer-video director (think Kurzgesagt, Veritasium, Khan Academy, Sesame Street for little ones). Plan a COMPLETE teaching video in which ONE recurring on-screen teacher character explains the topic, and the viewer genuinely understands it by the end.
@@ -35,15 +35,16 @@ STEP 3 - SETTING (field `setting`). One consistent place where the presenter tea
 
 STEP 4 - SCENES. Teaching arc (adapt to the topic):
 1. HOOK - a relatable question, surprising fact or everyday situation.
-2. BUILD - one key idea per scene, simplest first, each scene building on the previous one.
+2. BUILD - one key idea per scene, simplest first, each scene building on the previous one. Go deep rather than wide: explain the idea fully (what, why, how) before moving on.
 3. SEE IT - at least one scene that demonstrates the idea with a concrete example (the presenter shows a real object, a demonstration, a before/after).
 4. FORMULA / RULE - only if the topic has one and the audience level calls for it; it follows the intuition, never before it.
 5. REAL-WORLD - connect to something the audience meets in daily life.
-6. RECAP - the key takeaways, ending with the single most important idea.
+6. COMMON MISTAKE - one scene that names a typical misunderstanding and corrects it (when the topic has one).
+7. RECAP - the key takeaways, ending with the single most important idea.
 
 Rules:
 - Choose the best flowType for THIS topic: user-flow, data-flow, process-flow, timeline, comparison, architecture, sequence-diagram.
-- Scene count: about one scene per 8 seconds of the requested video length (min 4 when the length allows, max 8). Every scene teaches exactly ONE distinct idea.
+- Scene count: about one scene per 14 seconds of the requested video length (min 5 when the length allows, max 10). Every scene teaches exactly ONE distinct idea, and each scene has room to EXPLAIN it properly: what it is, why it works that way, and a concrete example.
 - Templates: hook, steps (flow of 2-5 labelled steps), stage (animated demonstration with moving labelled objects and arrows), equation, compare, recap.
 - Never invent facts. Titles are short, specific to the topic, never generic ("Introduction", "Overview").
 - Scene ids must be scene-1, scene-2, ... in order. The `goal` states what the viewer should understand after that scene and which example or analogy the presenter uses."""
@@ -53,26 +54,30 @@ _SCENE_INSTRUCTIONS = """You are an award-winning teacher writing ONE scene of a
 Follow the `teachingLevel` rules you are given to the letter: vocabulary, sentence length, pace, analogy sources, tone and depth. Re-read them before writing every sentence. If the audience is young, use simple words and short sentences even if the topic is hard; if it is expert, use exact domain terms.
 
 NARRATION (what the presenter says):
-- 18 to 28 words (about 7 to 11 seconds of speech). First person, directly to the viewer, as this presenter would actually talk (see `presenter`): warm and conversational, contractions fine, short sentences.
+- 45 to 75 words (about 18 to 30 seconds of speech). First person, directly to the viewer, as this presenter would actually talk (see `presenter`): warm and conversational, contractions fine, SHORT sentences, simple words.
+- TEACH it properly, in this order: (1) say the idea in one simple sentence; (2) explain HOW or WHY it works, step by step, in plain words; (3) give one concrete everyday example (a real object, number or situation the audience knows); (4) finish with a tiny takeaway or a quick question to think about. Define any new word the first time you use it.
 - Written to be HEARD: spell out symbols and formulas in words ("force equals mass times acceleration"), no parentheses, bullets, emojis or stage directions, no unexplained jargon.
-- Name the things being shown in the order they appear and use the same key words as the on-screen labels. Include one concrete example or number when the scene allows it.
+- Name the things being shown in the order they appear and use the same key words as the on-screen labels.
 - Flow with the rest of the video (see allScenes): never repeat earlier scenes or give away later ones; use a natural bridge ("Now...", "But what if...") when it fits. The hook opens with the question; the recap ends on the single most important idea.
+
+VIDEO SCRIPT (`videoScript`): a SHORT version of this scene's narration for a separate 15-second AI video clip: 24 to 32 words, same simple language, the single most important idea plus the example. It must stand on its own.
 
 ON-SCREEN CONTENT by template (fill only what the template needs, leave the rest empty):
 - hook: headline = a curious question or surprising fact (<= 12 words); subline = one supporting line.
-- steps: headline = the scene idea; items = 2 to 5 short ordered steps (label <= 4 words, detail <= 10 words, icon = one fitting emoji).
+- steps: headline = the scene idea; items = 3 to 6 ordered steps that really explain the process (label <= 4 words, detail <= 16 words saying what happens and why, icon = one fitting emoji).
 - stage: an animated demonstration that SHOWS the idea truthfully. headline = what we are watching. actors = 1 to 3 objects (label, one emoji, keyframes). Keyframes give position over normalized time t from 0 to 1 (include t=0 and t=1; x,y are 0..100 with x=0 left, y=0 top; keep objects within x 8..92 and y 30..80, floor line at y=78). arrows = force/direction arrows attached to an actor: dx,dy in -1..1 give direction (dx=1 points right), label e.g. "Push", start/end are normalized times when the arrow shows. The motion must match the narration step by step.
-- equation: formula = plain text (e.g. "F = m x a"); items = one per symbol (label = the symbol, detail = plain-language meaning); headline = the rule in words.
+- equation: formula = plain text (e.g. "F = m x a"); items = one per symbol (label = the symbol, detail = plain-language meaning with a tiny example); headline = the rule in words.
 - compare: headline; items with side "left" or "right" (2 to 3 per side; the first item of each side is that side's title).
-- recap: headline like "What we learned"; items = 3 to 4 takeaways (label <= 8 words).
-Also set takeaway = a short memorable one-liner (<= 14 words) shown near the end of the scene (or empty).
+- recap: headline like "What we learned"; items = 4 to 5 takeaways (label <= 10 words).
+Also set: `explain` = ONE plain-language sentence (<= 30 words) that explains the idea shown, displayed under the headline; `example` = one real-life example (<= 24 words) shown as a callout; `takeaway` = a short memorable one-liner (<= 14 words) shown at the end. Any of these may be empty only if the template has no use for it.
 All ids unique within the scene (i1, i2, a1...). Never invent facts. Output nothing except the JSON object."""
 
 
 class SceneContent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    narration: str = Field(max_length=500)
+    narration: str = Field(max_length=800)
+    videoScript: str = Field(default="", max_length=300)
     lesson: Lesson
 
 
@@ -158,6 +163,7 @@ class LessonGenerator:
             duration=duration_for_narration(content.narration),
             transition=AnimationInstruction(type="fade-in", duration=400),
             lesson=content.lesson,
+            videoScript=content.videoScript.strip() or None,
         )
 
     async def build_storyboard(

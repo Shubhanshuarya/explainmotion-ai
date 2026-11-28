@@ -81,6 +81,10 @@ export function LessonEditor({ lesson, onChange }: Props) {
           </div>
         </>
       )}
+      <label>EXPLANATION UNDER THE HEADLINE</label>
+      <input value={lesson.explain || ''} onChange={(event) => set({ explain: event.target.value })} />
+      <label>REAL-LIFE EXAMPLE</label>
+      <input value={lesson.example || ''} onChange={(event) => set({ example: event.target.value })} />
       <label>KEY TAKEAWAY</label>
       <input value={lesson.takeaway} onChange={(event) => set({ takeaway: event.target.value })} />
     </>

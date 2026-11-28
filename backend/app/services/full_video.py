@@ -2,7 +2,7 @@
 
 The user sees and edits ONE spoken script and ONE visual production prompt for the whole video.
 Gemini makes at most 15 s per call, so up to 15 s is ONE video (one call) and anything longer (up to 30 s) is
-exactly TWO videos of at most 15 s each that play one after another. The split only happens at generation time;
+exactly TWO videos of at most 15 s each, which are joined into ONE file right after they are generated. The split only happens at generation time;
 it never shows in the script. Generating the video (paid Gemini calls) only ever happens from an explicit,
 confirmed user click.
 """
@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from app.core.config import settings
 from app.schemas.storyboard import Storyboard
 from app.services import result_store
+from app.services.mp4_merge import MergeError, merge_mp4
 
 logger = logging.getLogger(__name__)
 
@@ -317,18 +318,35 @@ async def generate_full_video(
         )
         logger.warning("Video part failed; part=%s error=%s", index + 1, error)
 
+    # Join the parts into ONE video file right away. Never fatal: if it cannot be done safely the parts are kept.
     parts = []
-    for number, (index, path) in enumerate(done, start=1):
-        archive = "single-video.mp4" if len(done) == 1 else f"single-video-part-{number}.mp4"
-        result_store.mirror_video(result_id, path, archive)
-        check = await check_speech(client, path, words[index])
+    joined_path = None
+    if len(done) > 1 and not failed:
+        joined_path, merge_note = _try_join(folder, [path for _, path in done])
+        if merge_note:
+            warning = merge_note
+    if joined_path is not None:
+        result_store.mirror_video(result_id, joined_path, "single-video.mp4")
+        check = await check_speech(client, joined_path, " ".join(words))
         parts.append({
-            "part": number,
-            "url": f"/results/{result_id}/full_video/{path.name}",
-            "clipSeconds": seconds[index],
+            "part": 1,
+            "url": f"/results/{result_id}/full_video/{joined_path.name}",
+            "clipSeconds": sum(seconds),
             "speechMatch": check["match"] if check else None,
             "transcript": check["transcript"] if check else None,
         })
+    else:
+        for number, (index, path) in enumerate(done, start=1):
+            archive = "single-video.mp4" if len(done) == 1 else f"single-video-part-{number}.mp4"
+            result_store.mirror_video(result_id, path, archive)
+            check = await check_speech(client, path, words[index])
+            parts.append({
+                "part": number,
+                "url": f"/results/{result_id}/full_video/{path.name}",
+                "clipSeconds": seconds[index],
+                "speechMatch": check["match"] if check else None,
+                "transcript": check["transcript"] if check else None,
+            })
     manifest = {
         "quality": quality,
         "totalSeconds": sum(seconds[i] for i, _ in done),
@@ -339,4 +357,46 @@ async def generate_full_video(
         "warning": warning,
     }
     (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+def _try_join(folder: Path, parts: list[Path]) -> tuple[Path | None, str | None]:
+    """Join the part files into full_video/video.mp4. Returns (path, None) or (None, why-not). Never raises."""
+    target = folder / "video.mp4"
+    try:
+        merge_mp4(parts, target)
+        return target, None
+    except MergeError as exc:
+        logger.warning("Could not join the parts; keeping them separate: %s", exc)
+        return None, f"The parts could not be joined into one file ({exc}), so they play one after another."
+    except Exception as exc:  # joining is a convenience; it must never lose the generated videos
+        logger.warning("Unexpected error while joining; keeping the parts: %s", type(exc).__name__)
+        return None, "The parts could not be joined into one file, so they play one after another."
+
+
+def join_existing(result_id: str) -> dict:
+    """Free (no Gemini call): join the parts of an already generated video into one file and update its manifest."""
+    folder = result_store.result_dir(result_id) / "full_video"
+    manifest_path = folder / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("There is no generated video to join.") from exc
+    if manifest.get("joined") or len(manifest.get("parts", [])) < 2:
+        return manifest
+    files = [folder / part["url"].rsplit("/", 1)[-1] for part in manifest["parts"]]
+    missing = [f.name for f in files if not f.is_file()]
+    if missing:
+        raise ValueError("Some parts are missing: " + ", ".join(missing))
+    joined, note = _try_join(folder, files)
+    if joined is None:
+        raise ValueError(note or "The parts could not be joined.")
+    result_store.mirror_video(result_id, joined, "single-video.mp4")
+    manifest["parts"] = [{
+        "part": 1, "url": f"/results/{result_id}/full_video/{joined.name}",
+        "clipSeconds": sum(p["clipSeconds"] for p in manifest["parts"]), "speechMatch": None, "transcript": None,
+    }]
+    manifest["joined"] = True
+    manifest["warning"] = None
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest

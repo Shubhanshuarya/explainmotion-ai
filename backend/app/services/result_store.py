@@ -8,6 +8,7 @@ Every generation gets its own folder under RESULTS_DIR:
         outline.json      the approved/edited lesson outline
         storyboard.json   the full storyboard (kept up to date as the user edits)
         audio/<scene>.wav narration audio generated for each scene
+        quiz.json          the multiple-choice quiz
         script.json/.md    scene-by-scene production script (optional)
         videos/<scene>.mp4 scene-wise AI clips (also copied to generated_videos/<id>/) (only created on an explicit, confirmed user click)
         full_video/        the single animated teaching video: script.json/.md, part-N.mp4, prompts, manifest.json
@@ -202,6 +203,7 @@ def load_result(result_id: str) -> dict:
         "presenterImage": f"/results/{result_id}/presenter.png" if (folder / "presenter.png").is_file() else None,
         "audios": audios,
         "script": _read_json(folder / "script.json"),
+        "quiz": _read_json(folder / "quiz.json"),
         "fullScript": _read_json(folder / "full_video" / "script.json"),
         "fullVideo": _read_json(folder / "full_video" / "manifest.json"),
         "meta": _read_json(folder / "meta.json", {}),
@@ -224,6 +226,12 @@ def load_script(result_id: str) -> dict | None:
 
 def save_script_markdown(result_id: str, text: str) -> None:
     (result_dir(result_id) / "script.md").write_text(text, encoding="utf-8")
+
+
+def save_quiz(result_id: str, quiz: dict) -> None:
+    folder = result_dir(result_id)
+    _write_json(folder / "quiz.json", quiz)
+    _touch(folder)
 
 
 def save_full_script(result_id: str, script: dict, markdown: str) -> None:

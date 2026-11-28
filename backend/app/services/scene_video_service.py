@@ -49,14 +49,31 @@ def scene_cache_key(storyboard: Storyboard, scene: Scene) -> str:
     return "scene_" + hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
+MAX_CLIP_WORDS = 32  # about 14 s of speech: what one 15 s Gemini clip can say
+
+
+def video_script(scene: Scene) -> str:
+    """What the presenter says in the scene's AI video clip: it must fit ONE clip of at most 15 seconds.
+
+    Uses the short script written for the video; older lessons fall back to the narration cut at a sentence end.
+    """
+    if scene.videoScript and scene.videoScript.strip():
+        return scene.videoScript.strip()
+    text = scene.narration.strip()
+    if len(text.split()) <= MAX_CLIP_WORDS:
+        return text
+    kept: list[str] = []
+    for sentence in re.findall(r"[^.!?]+[.!?]+[\"')]*|[^.!?]+$", text):
+        if len(" ".join(kept + [sentence.strip()]).split()) > MAX_CLIP_WORDS:
+            break
+        kept.append(sentence.strip())
+    return " ".join(kept) if kept else " ".join(text.split()[:MAX_CLIP_WORDS])
+
+
 def clip_seconds_for(scene: Scene) -> int:
     """One generation makes picture and speech together, so size the clip to fit the spoken script."""
-    words = len(re.findall(r"\S+", scene.narration))
-    speech = math.ceil(words / _SPEECH_WORDS_PER_SECOND)
-    audio = scene.narrationAudio
-    if audio and audio.generationStatus == "ready" and audio.audioDuration > 0:
-        speech = max(speech, math.ceil(audio.audioDuration))
-    return max(3, min(15, speech + 1))  # +1s so the sentence ends before the clip does
+    words = len(re.findall(r"\S+", video_script(scene)))
+    return max(3, min(15, math.ceil(words / _SPEECH_WORDS_PER_SECOND) + 1))  # +1s so the sentence ends before the clip does
 
 
 def _json(value: object) -> str:
@@ -107,7 +124,7 @@ class SceneVideoService:
             "nextScene": scenes[index + 1].title if index + 1 < len(scenes) else None,
             "sceneTitle": scene.title,
             "sceneGoal": scene.visualPrompt,
-            "scriptSpokenInThisScene": scene.narration,
+            "scriptSpokenInThisScene": video_script(scene),
             "lesson": scene.lesson.model_dump(mode="json") if scene.lesson else None,
         }
         result = await self.llm.generate_structured(
@@ -127,7 +144,7 @@ class SceneVideoService:
         return (
             f"{reference}{prompt}\n\nSPOKEN SCRIPT (the presenter says exactly these words, in a natural teaching voice with "
             f"accurate lip-sync, adding and omitting nothing, and finishing about half a second before the {seconds}-second "
-            f"clip ends):\n\"{scene.narration.strip()}\""
+            f"clip ends):\n\"{video_script(scene)}\""
         )
 
     @staticmethod
@@ -185,7 +202,7 @@ class SceneVideoService:
         await asyncio.to_thread(render)
         if storyboard.resultId:
             result_store.mirror_video(storyboard.resultId, dest, dest.name)
-        check = await check_speech(client, dest, scene.narration)
+        check = await check_speech(client, dest, video_script(scene))
         if check and storyboard.resultId:
             try:
                 (dest.parent / f"{dest.stem}.check.json").write_text(_json(check), encoding="utf-8")

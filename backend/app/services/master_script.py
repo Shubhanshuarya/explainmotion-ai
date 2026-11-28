@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pydantic import BaseModel, ConfigDict
 
 from app.schemas.storyboard import Storyboard
-from app.services.scene_video_service import SceneVideoService, clip_seconds_for
+from app.services.scene_video_service import SceneVideoService, clip_seconds_for, video_script
 
 _BIBLE_INSTRUCTIONS = """You are a world-class showrunner and video director. Write the MASTER PRODUCTION PROMPT for an entire teaching video in which ONE recurring presenter character explains a topic to the camera, scene after scene. Every scene will be generated separately by a text-to-video model, so this document is what keeps all scenes looking, sounding and teaching like one coherent video.
 
@@ -59,7 +59,7 @@ async def generate_master_script(storyboard: Storyboard, llm, concurrency: int =
         "presenter": storyboard.presenter,
         "setting": storyboard.setting,
         "scenes": [
-            {"order": s.order, "title": s.title, "goal": s.visualPrompt, "spoken": s.narration,
+            {"order": s.order, "title": s.title, "goal": s.visualPrompt, "spoken": video_script(s),
              "template": s.lesson.template if s.lesson else None}
             for s in storyboard.scenes
         ],
@@ -79,7 +79,7 @@ async def generate_master_script(storyboard: Storyboard, llm, concurrency: int =
             prompt = await service.write_prompt(detailed, scene, seconds, bible=bible.bible, continuity=bible.continuity)
         return SceneScript(
             sceneId=scene.id, title=scene.title, clipSeconds=seconds,
-            spokenScript=scene.narration.strip(), visualPrompt=prompt,
+            spokenScript=video_script(scene), visualPrompt=prompt,
         )
 
     scenes = await asyncio.gather(*(one(s) for s in storyboard.scenes))

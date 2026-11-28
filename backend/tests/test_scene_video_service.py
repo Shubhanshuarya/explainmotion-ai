@@ -89,6 +89,7 @@ def test_reference_image_and_speech_check(tmp_path, monkeypatch):
 def test_clip_length_scales_with_script():
     class S:
         narrationAudio = None
+        videoScript = None
         narration = "word " * 5
 
     short = clip_seconds_for(S)
@@ -114,3 +115,19 @@ def test_video_for_unsaved_lesson_gets_a_result_folder(tmp_path, monkeypatch):
 
     assert data["resultId"] and data["videoUrl"].startswith(f"/results/{data['resultId']}/videos/")
     assert result_store.load_result(data["resultId"])["videos"][board.scenes[0].id]
+
+
+def test_ai_video_uses_the_short_script_so_it_fits_one_clip():
+    from app.services.scene_video_service import MAX_CLIP_WORDS, video_script
+
+    long_narration = "Spoons scoop soup. " * 3 + "Forks poke food so you can lift it up to your mouth safely. " * 4  # ~60 words
+    class S:
+        narrationAudio = None
+        narration = long_narration
+        videoScript = None
+
+    trimmed = video_script(S)
+    assert len(trimmed.split()) <= MAX_CLIP_WORDS and trimmed.endswith(".") and long_narration.startswith(trimmed)  # whole sentences
+    assert clip_seconds_for(S) <= 15
+    S.videoScript = "A spoon scoops. A fork pokes. Try both!"
+    assert video_script(S) == "A spoon scoops. A fork pokes. Try both!"  # the dedicated short script wins

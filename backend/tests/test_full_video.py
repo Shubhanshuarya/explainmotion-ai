@@ -11,6 +11,7 @@ from app.main import app
 from app.providers.demo_provider import DemoProvider
 from app.services import full_video, result_store
 from app.services.gemini_video_generator import GeminiVideoError
+from media_helpers import HAS_FFMPEG, make_clip
 
 SCRIPT = (
     "Hi friends! Have you ever wondered why a ball keeps rolling? Let's find out. "
@@ -62,14 +63,17 @@ def board(tmp_path, monkeypatch):
 class FakeGen:
     """Stands in for the Gemini client: every call is an independent, fresh clip."""
 
-    def __init__(self, fail_on: int | None = None):
-        self.calls, self.fail_on = [], fail_on
+    def __init__(self, fail_on: int | None = None, real: bool = False):
+        self.calls, self.fail_on, self.real = [], fail_on, real
 
     def _generate_clip(self, http, storyboard, scene, dest, prompt=None, seconds=None, reference_images=None, resolution=None, return_id=False):
         self.calls.append({"seconds": seconds, "resolution": resolution, "prompt": prompt, "refs": reference_images})
         if self.fail_on is not None and scene.id == f"part-{self.fail_on}":
             raise GeminiVideoError("blocked by safety filters")
-        dest.write_bytes(b"MP4-" + scene.id.encode())
+        if self.real:  # a real, identically encoded clip, like Gemini returns
+            make_clip(dest, 1, "red" if scene.id.endswith("1") else "green", 300 if scene.id.endswith("1") else 500)
+        else:
+            dest.write_bytes(b"MP4-" + scene.id.encode())
         return dest
 
 
@@ -147,7 +151,7 @@ def test_thirty_seconds_makes_two_independent_clips_of_fifteen(board):
     assert sorted(c["seconds"] for c in gen.calls) == [15, 15] and all(c["resolution"] == "360p" for c in gen.calls)
     assert all(c["refs"] and script.visualPrompt in c["prompt"] for c in gen.calls)  # same reference image + the one prompt
     assert [p["part"] for p in manifest["parts"]] == [1, 2] and manifest["totalSeconds"] == 30
-    assert manifest["joined"] is False and manifest["warning"] is None
+    assert manifest["joined"] is False and "could not be joined" in manifest["warning"]  # fake bytes: safe fallback
     assert [p["clipSeconds"] for p in manifest["parts"]] == [15, 15]
     folder = settings.results_dir / board.resultId / "full_video"
     assert (folder / "part-1.mp4").is_file() and (folder / "part-2.mp4").is_file()
@@ -231,3 +235,57 @@ def test_too_long_script_is_shortened_once(board):
     script = asyncio.run(full_video.generate_full_script(board, 15, llm))
     assert [n for n, _ in llm.calls].count("Core") == 2 and "problem" in llm.calls[1][1]
     full_video.check_fits(script)  # now fits
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_two_parts_are_joined_into_one_file_right_after_generation(board):
+    from app.services.mp4_merge import validate_mp4
+
+    script = asyncio.run(full_video.generate_full_script(board, 30, FakeLLM()))
+    manifest = asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, FakeGen(real=True), "draft"))
+
+    assert manifest["joined"] is True and manifest["warning"] is None and len(manifest["parts"]) == 1
+    assert manifest["parts"][0]["url"].endswith("/full_video/video.mp4") and manifest["parts"][0]["clipSeconds"] == 30
+    folder = settings.results_dir / board.resultId / "full_video"
+    assert abs(validate_mp4(folder / "video.mp4")["duration"] - 2.0) < 0.1  # two 1-second test clips
+    assert (folder / "part-1.mp4").is_file() and (folder / "part-2.mp4").is_file()  # the parts are kept as well
+    assert (settings.video_asset_dir / board.resultId / "single-video.mp4").is_file()
+    assert result_store.load_result(board.resultId)["fullVideo"]["joined"] is True
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_join_an_already_generated_video_for_free(board):
+    folder = settings.results_dir / board.resultId / "full_video"
+    folder.mkdir()
+    make_clip(folder / "part-1.mp4", 1, "red", 300)
+    make_clip(folder / "part-2.mp4", 1, "green", 500)
+    manifest = {
+        "quality": "draft", "totalSeconds": 30, "joined": False, "generatedAt": "", "warning": "old",
+        "parts": [
+            {"part": 1, "url": f"/results/{board.resultId}/full_video/part-1.mp4", "clipSeconds": 15, "speechMatch": 1.0, "transcript": "a"},
+            {"part": 2, "url": f"/results/{board.resultId}/full_video/part-2.mp4", "clipSeconds": 15, "speechMatch": 1.0, "transcript": "b"},
+        ],
+        "presenterImage": None,
+    }
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    client = TestClient(app)
+
+    data = client.post(f"/api/results/{board.resultId}/full-video/merge").json()
+    assert data["joined"] is True and len(data["parts"]) == 1 and data["parts"][0]["clipSeconds"] == 30 and data["warning"] is None
+    assert (folder / "video.mp4").is_file() and (settings.video_asset_dir / board.resultId / "single-video.mp4").is_file()
+    assert client.post(f"/api/results/{board.resultId}/full-video/merge").json()["joined"] is True  # idempotent
+    assert client.get(f"/api/results/{board.resultId}").json()["fullVideo"]["joined"] is True
+
+
+def test_join_existing_reports_problems_instead_of_crashing(board):
+    client = TestClient(app)
+    assert client.post(f"/api/results/{board.resultId}/full-video/merge").status_code == 409  # nothing generated yet
+    assert client.post("/api/results/does-not-exist/full-video/merge").status_code == 404
+    folder = settings.results_dir / board.resultId / "full_video"
+    folder.mkdir()
+    (folder / "part-1.mp4").write_bytes(b"junk")
+    (folder / "part-2.mp4").write_bytes(b"junk")
+    parts = [{"part": i, "url": f"/results/{board.resultId}/full_video/part-{i}.mp4", "clipSeconds": 15} for i in (1, 2)]
+    (folder / "manifest.json").write_text(json.dumps({"quality": "draft", "totalSeconds": 30, "joined": False, "parts": parts}))
+    assert client.post(f"/api/results/{board.resultId}/full-video/merge").status_code == 409
+    assert (folder / "part-1.mp4").read_bytes() == b"junk"  # the originals are never touched

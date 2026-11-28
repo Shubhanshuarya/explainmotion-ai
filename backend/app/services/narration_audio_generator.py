@@ -15,6 +15,7 @@ from weakref import WeakKeyDictionary
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.services.wav_fix import repair_wav
 from app.providers.speech import SpeechProvider, SpeechProviderError, UnsupportedSpeechVoice
 from app.schemas.storyboard import (
     NarrationAudio,
@@ -95,7 +96,7 @@ class NarrationAudioGenerator:
                         scene.narration,
                         selected_voice,
                     )
-                duration = self._duration_seconds(audio_bytes)
+                audio_bytes, duration = repair_wav(audio_bytes)  # streamed WAVs carry a placeholder length
                 word_timestamps = self._word_timestamps(scene.narration, duration)
                 scene.subtitles = self._subtitle_segments(scene.narration, duration)
                 asset = NarrationAudio(

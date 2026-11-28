@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
-import { Volume2, VolumeX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react';
 import { getAssetUrl } from './api';
 import {
   getSceneStartFrame,
@@ -123,8 +123,29 @@ export function ScenePreview({ board, activeId, onActiveChange }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
 
+  const index = Math.max(0, board.scenes.findIndex((scene) => scene.id === activeId));
+  const current = board.scenes[index];
+  function jump(delta: number) {
+    const next = board.scenes[index + delta];
+    if (!next) return;
+    onActiveChange(next.id);
+    if (playing.current) speak(next.id);
+  }
+
   return (
     <div className="lesson-preview">
+      <div className="scene-nav">
+        <button className="btn btn-ghost btn-sm" disabled={index <= 0} onClick={() => jump(-1)}>
+          <ChevronLeft size={15} /> Previous scene
+        </button>
+        <span className="scene-nav-label">
+          <b>Scene {index + 1} of {board.scenes.length}</b>
+          <small>{current?.title}</small>
+        </span>
+        <button className="btn btn-ghost btn-sm" disabled={index >= board.scenes.length - 1} onClick={() => jump(1)}>
+          Next scene <ChevronRight size={15} />
+        </button>
+      </div>
       <div className="remotion-frame">
       <Player
         ref={player}

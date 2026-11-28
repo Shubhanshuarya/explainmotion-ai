@@ -4,7 +4,22 @@ from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.api.storyboards import router
 
-app = FastAPI(title="ExplainMotion AI API", version="0.1.0")
+from contextlib import asynccontextmanager
+import logging
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    try:  # repairs narration lengths saved from broken WAV headers; idempotent, free, never blocks startup
+        from app.services.data_repair import repair_saved_data
+
+        repair_saved_data()
+    except Exception:
+        logging.getLogger(__name__).warning("Saved-data repair skipped", exc_info=True)
+    yield
+
+
+app = FastAPI(title="ExplainMotion AI API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[settings.frontend_origin, "http://localhost:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"], expose_headers=["Retry-After"])
 app.include_router(router)
 app.mount(

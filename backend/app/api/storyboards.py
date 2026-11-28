@@ -553,3 +553,51 @@ async def generate_full_video_endpoint(request: FullVideoRequest):
     except GeminiVideoError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"resultId": result_id, **manifest}
+
+
+@router.post("/results/{result_id}/full-video/merge")
+async def merge_full_video(result_id: str):
+    """Free: join the separate parts of an already generated video into one file. No Gemini call is made."""
+    from app.services import full_video
+
+    try:
+        manifest = await run_in_threadpool(full_video.join_existing, result_id)
+    except result_store.ResultNotFound as exc:
+        raise HTTPException(status_code=404, detail="Result not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"resultId": result_id, **manifest}
+
+
+# ---- Quiz (GPT only) ----
+
+class QuizRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    storyboard: Storyboard
+    count: int = Field(default=8, ge=5, le=10)
+
+
+@router.post("/quiz/generate")
+async def generate_quiz_endpoint(request: QuizRequest):
+    from app.providers.openai_json_llm import OpenAIJsonLLM
+    from app.services import quiz as quiz_service
+
+    try:
+        result_id = _ensure_result(request.storyboard)
+        quiz = await quiz_service.generate_quiz(request.storyboard, request.count, OpenAIJsonLLM())
+    except OpenAIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail="OPENAI_API_KEY is not configured.") from exc
+    except OpenAIQuotaError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except OpenAIAuthenticationError as exc:
+        raise HTTPException(status_code=401, detail="The OpenAI API key was rejected.") from exc
+    except OpenAIRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="The AI provider is temporarily rate limited.") from exc
+    except OpenAIServiceError as exc:
+        raise HTTPException(status_code=503, detail="OpenAI is temporarily unavailable. Retry shortly.") from exc
+    except OpenAIProviderError as exc:
+        raise HTTPException(status_code=502, detail="GPT could not write the quiz.") from exc
+    data = quiz.model_dump(mode="json")
+    result_store.save_quiz(result_id, data)
+    return {"resultId": result_id, "quiz": data}

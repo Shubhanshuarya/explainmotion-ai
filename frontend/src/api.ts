@@ -1,4 +1,4 @@
-import type { FullScript, FullVideoManifest, LoadedResult, MasterScript, NarrationVoiceOptions, Outline, ResultMeta, Scene, Storyboard } from './types';
+import type { FullScript, FullVideoManifest, LoadedResult, MasterScript, Quiz, NarrationVoiceOptions, Outline, ResultMeta, Scene, Storyboard } from './types';
 const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 async function request<T>(path: string, body: unknown): Promise<T> { const res = await fetch(`${base}${path}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); if(!res.ok) { const data = await res.json().catch(()=>({})); const detail = data.detail || `Request failed (${res.status})`; const retryAfter = res.headers.get('Retry-After'); throw new Error(retryAfter ? `${detail} Retry-After: ${retryAfter}.` : detail); } return res.json(); }
 export const generateOutline = (sourceText:string, audience:string, duration:number) => request<Outline>('/api/storyboards/outline',{sourceText,audience,duration});
@@ -83,3 +83,13 @@ export const saveMasterScript = (id: string, script: MasterScript) => call<{ sav
   `/api/results/${encodeURIComponent(id)}/script`,
   { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(script) },
 );
+export const mergeFullVideo = (id: string) => call<FullVideoManifest & { resultId: string }>(
+  `/api/results/${encodeURIComponent(id)}/full-video/merge`,
+  { method: 'POST' },
+);
+export const generateQuiz = (storyboard: Storyboard, count: number) =>
+  call<{ resultId: string; quiz: Quiz }>('/api/quiz/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ storyboard, count }),
+  });
