@@ -18,6 +18,18 @@ app.mount(
     name="narration-audio",
 )
 
+app.mount(
+    "/videos",
+    StaticFiles(directory=settings.video_asset_dir, check_dir=False),
+    name="scene-videos",
+)
+
+app.mount(
+    "/results",
+    StaticFiles(directory=settings.results_dir, check_dir=False),
+    name="results",
+)
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "provider": settings.ai_provider}

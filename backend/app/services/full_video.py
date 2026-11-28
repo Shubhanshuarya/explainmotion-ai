@@ -1,0 +1,342 @@
+"""One teaching video for the WHOLE topic, taught by a single animated character (10-30 seconds).
+
+The user sees and edits ONE spoken script and ONE visual production prompt for the whole video.
+Gemini makes at most 15 s per call, so up to 15 s is ONE video (one call) and anything longer (up to 30 s) is
+exactly TWO videos of at most 15 s each that play one after another. The split only happens at generation time;
+it never shows in the script. Generating the video (paid Gemini calls) only ever happens from an explicit,
+confirmed user click.
+"""
+import asyncio
+import json
+import logging
+import math
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from app.core.config import settings
+from app.schemas.storyboard import Storyboard
+from app.services import result_store
+
+logger = logging.getLogger(__name__)
+
+MIN_TOTAL_SECONDS = 10
+MAX_TOTAL_SECONDS = 30
+MAX_CLIP_SECONDS = 15
+SPEECH_WPS = 2.3
+DRAFT_RESOLUTION = "360p"
+
+_CORE_INSTRUCTIONS = """You are a world-class children's-TV-grade teacher, scriptwriter and director. Write ONE complete teaching video script that explains the WHOLE topic from start to finish, performed by a single recurring ANIMATED character who talks straight to the camera. It is ONE video of `totalSeconds` seconds: it must flow as one continuous lesson with a beginning (a hook), a middle (the key ideas, built up one after another with one concrete example or demonstration) and an end (a one-sentence takeaway).
+
+Use `sourceMaterial` (the lesson outline the user already approved) only as the content to cover and its order; condense it into the most important 2-3 ideas that fit the time. Never invent facts.
+
+Teaching level: follow `teachingLevel` exactly (design sensible rules from the audience if empty): vocabulary, sentence length, pace, analogies, tone, depth. Spoken words must be easy to HEAR: short sentences, formulas spelled out in words, no parentheses, emojis or stage directions.
+
+`spokenScript`: the complete words the character says, as plain continuous speech, at most `maxWords` words (speech runs about 2 words per second). No headings, no segments, no stage directions.
+
+Also design the production bible for this one video (be concrete down to the detail):
+- `presenter`: ONE animated character (a stylised 3D or 2D cartoon person, animal, robot or mascot; friendly, expressive, adult-looking or non-human, never a child or a real person). Exact face and eyes, hair or fur, colours, body proportions, clothing pieces with exact colours, accessories, signature gestures, expressions and VOICE (pitch, speed, accent, warmth). Use the supplied presenter if one is given, but make it an animated character.
+- `setting`: one consistent place: layout, background, wall and floor colours, props and where they stand, light sources and colour.
+- `continuity`: a compact 90-120 word paragraph with the exact look, voice, setting and animation style.
+- `bible`: 500-800 words of plain labelled paragraphs covering concept and learning goal, audience and teaching level, animation style and colour palette, camera language, how the character teaches with props and demonstrations, voice and audio direction (no music), and the continuity rules and negatives (no scene cuts, no captions, no extra characters, no morphing).
+Return JSON with: title, overview (2 sentences), presenter, setting, continuity, bible and spokenScript."""
+
+_VISUAL_INSTRUCTIONS = """You are a world-class animation director and prompt engineer for a text-to-video model that generates animated picture AND synchronized speech. Write the ONE complete, extremely detailed production prompt for the whole video: a single animated teaching video, `totalSeconds` long, in which one recurring character explains the topic to the camera.
+
+Leave nothing to chance: describe every important thing the viewer will see, with concrete visual detail (colours, shapes, materials, sizes, positions, motion). Write 450 to 650 words of flowing description in this order, as plain labelled paragraphs:
+1. FORMAT: begin with "In a single continuous shot, no scene cuts," then the exact length (`totalSeconds`), 16:9, an animated look. Gentle camera moves only (slow push-in, small pan).
+2. CHARACTER: repeat the `presenter` description faithfully and in full detail (face, eyes, hair or fur, colours, proportions, clothing and accessories) plus expressions and the hand gestures used at specific moments. Natural lip-sync, eye contact with the camera.
+3. SETTING AND LIGHTING: repeat the `setting` (and follow `productionBible` and `continuityRules`, which override anything vaguer).
+4. TEACHING VISUALS: the exact props, diagrams or demonstrations the character uses, in the order of the lesson: shape, colour, size, position in the frame and how each moves; use the concrete example from the script. If any text appears use at most 3 short words, large and clear; otherwise no text.
+5. TIMELINE across the WHOLE video written as "[0-4s] ...", "[4-8s] ..." and so on up to `totalSeconds`: what the character does and says (which words of the script), the camera, and what changes on screen. Visuals illustrate each phrase at the moment it is spoken. One unbroken shot from start to finish, with the character, room and lighting never changing.
+6. LEVEL AND AUDIO: gestures, energy and visual simplicity matched to `teachingLevel`; the character's voice per `presenter`; no background music.
+7. NEGATIVES: no scene cuts, no captions or subtitles, no extra characters, no morphing or flicker, no change to the character's face, clothes or colours.
+Do not write or quote the spoken script; it is added separately. Return the prompt in the `prompt` field."""
+
+
+class Core(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str
+    overview: str
+    presenter: str
+    setting: str
+    continuity: str
+    bible: str
+    spokenScript: str
+
+
+class VisualPrompt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prompt: str
+
+
+class FullScript(BaseModel):
+    """ONE script and ONE visual prompt for the whole video."""
+
+    model_config = ConfigDict(extra="forbid")
+    title: str
+    totalSeconds: int
+    overview: str
+    presenter: str
+    setting: str
+    continuity: str
+    bible: str
+    spokenScript: str
+    visualPrompt: str
+    generatedAt: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_older_format(cls, data):
+        """Scripts saved when the video was split into parts: fold them into one script and one prompt."""
+        if isinstance(data, dict) and "parts" in data:
+            data = {k: v for k, v in data.items() if k not in ("parts", "fullScript")} | {
+                "spokenScript": data.get("fullScript") or " ".join(p.get("spokenScript", "") for p in data["parts"]),
+                "visualPrompt": "\n\n".join(p.get("visualPrompt", "") for p in data["parts"]),
+            }
+        return data
+
+
+def word_count(text: str) -> int:
+    return len(re.findall(r"\S+", text))
+
+
+def speech_seconds(text: str) -> int:
+    return math.ceil(word_count(text) / SPEECH_WPS)
+
+
+def plan_segments(total_seconds: int) -> list[int]:
+    """One video up to 15 s; above that exactly two videos (30 s -> 15 s + 15 s), each at most 15 s."""
+    total = max(MIN_TOTAL_SECONDS, min(MAX_TOTAL_SECONDS, int(total_seconds)))
+    if total <= MAX_CLIP_SECONDS:
+        return [total]
+    first = math.ceil(total / 2)
+    return [first, total - first]
+
+
+def check_fits(script: FullScript) -> None:
+    """The script must be speakable inside the video length."""
+    if not MIN_TOTAL_SECONDS <= script.totalSeconds <= MAX_TOTAL_SECONDS:
+        raise ValueError(f"The video must be between {MIN_TOTAL_SECONDS} and {MAX_TOTAL_SECONDS} seconds.")
+    needed = speech_seconds(script.spokenScript) + 1
+    if needed > script.totalSeconds:
+        raise ValueError(
+            f"The script needs about {needed} seconds to speak but the video is {script.totalSeconds} seconds. "
+            "Shorten the script or choose a longer video."
+        )
+
+
+def split_script(text: str, segments: list[int]) -> list[str]:
+    """Cut the spoken script at sentence ends so each Gemini call speaks its share of the words."""
+    if len(segments) == 1:
+        return [text.strip()]
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]+[\"')]*|[^.!?]+$", text.strip()) if s.strip()]
+    total_words = max(1, word_count(text))
+    total_seconds = sum(segments)
+    out: list[str] = []
+    cursor = 0
+    for index, seconds in enumerate(segments):
+        if index == len(segments) - 1:
+            out.append(" ".join(sentences[cursor:]).strip())
+            break
+        target = total_words * seconds / total_seconds
+        remaining_segments = len(segments) - index - 1
+        taken: list[str] = []
+        words = 0
+        while cursor < len(sentences) - remaining_segments:
+            next_words = word_count(sentences[cursor])
+            if taken and words + next_words / 2 > target:
+                break
+            taken.append(sentences[cursor])
+            words += next_words
+            cursor += 1
+        out.append(" ".join(taken).strip())
+    if sum(1 for chunk in out if chunk) < len(segments):  # fewer sentences than calls: cut by words instead
+        words = text.split()
+        size = math.ceil(len(words) / len(segments))
+        out = [" ".join(words[i * size:(i + 1) * size]) for i in range(len(segments))]
+    return out
+
+
+async def generate_full_script(storyboard: Storyboard, total_seconds: int, llm) -> FullScript:
+    total = max(MIN_TOTAL_SECONDS, min(MAX_TOTAL_SECONDS, int(total_seconds)))
+    max_words = max(15, int((total - 1) * 2.0))
+    core_input = {
+                "topic": storyboard.title,
+                "description": storyboard.description,
+                "audience": storyboard.targetAudience,
+                "teachingLevel": storyboard.teachingLevel,
+                "suppliedPresenter": storyboard.presenter,
+                "suppliedSetting": storyboard.setting,
+                "totalSeconds": total,
+                "maxWords": max_words,
+                "sourceMaterial": [
+                    {"title": s.title, "goal": s.visualPrompt, "spoken": s.narration} for s in storyboard.scenes
+                ],
+    }
+    core = await llm.generate_structured(
+        instructions=_CORE_INSTRUCTIONS, input_text=json.dumps(core_input, ensure_ascii=False), output_model=Core
+    )
+    if word_count(core.spokenScript) > max_words:  # too long to speak in the video: ask once for a shorter script
+        core_input["problem"] = (
+            f"Your previous spokenScript had {word_count(core.spokenScript)} words but the limit is {max_words}. "
+            f"Rewrite the WHOLE result with a spokenScript of at most {max_words} words."
+        )
+        core = await llm.generate_structured(
+            instructions=_CORE_INSTRUCTIONS, input_text=json.dumps(core_input, ensure_ascii=False), output_model=Core
+        )
+    visual = await llm.generate_structured(
+        instructions=_VISUAL_INSTRUCTIONS,
+        input_text=json.dumps(
+            {
+                "audience": storyboard.targetAudience,
+                "teachingLevel": storyboard.teachingLevel,
+                "presenter": core.presenter,
+                "setting": core.setting,
+                "productionBible": core.bible,
+                "continuityRules": core.continuity,
+                "totalSeconds": total,
+                "videoTopic": core.title,
+                "scriptTheCharacterSpeaks": core.spokenScript,
+            },
+            ensure_ascii=False,
+        ),
+        output_model=VisualPrompt,
+    )
+    return FullScript(
+        title=core.title, totalSeconds=total, overview=core.overview, presenter=core.presenter, setting=core.setting,
+        continuity=core.continuity, bible=core.bible, spokenScript=core.spokenScript.strip(),
+        visualPrompt=visual.prompt.strip(), generatedAt=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+
+
+def to_markdown(script: FullScript) -> str:
+    return "\n".join([
+        f"# {script.title}\n", script.overview, f"\nLength: {script.totalSeconds}s\n",
+        "## Spoken script\n", script.spokenScript, "\n## Visual production prompt\n", script.visualPrompt,
+        "\n## Production bible\n", script.bible, "\n## Presenter\n", script.presenter, "\n## Setting\n", script.setting,
+        "\n## Continuity\n", script.continuity,
+    ]) + "\n"
+
+
+def call_prompt(script: FullScript, index: int, seconds: list[int], words: str, has_reference: bool) -> str:
+    """The prompt for one Gemini call: the single visual prompt, plus which part of the timeline this video covers."""
+    start = sum(seconds[:index])
+    end = start + seconds[index]
+    reference = (
+        "REFERENCE IMAGE: the attached image shows the animated presenter character. Keep the character's face, body, "
+        "clothing and colours exactly as in that image in every frame.\n\n"
+        if has_reference else ""
+    )
+    if len(seconds) == 1:
+        window = ""
+    elif index == 0:
+        window = (
+            f"This video is part 1 of 2: it covers the first {seconds[0]} seconds ([0s]-[{end}s]) of a "
+            f"{script.totalSeconds}-second lesson. Perform only the beats of the timeline below that fall in "
+            f"[0s]-[{end}s]. It ends mid-lesson, not with a conclusion, because part 2 follows.\n\n"
+        )
+    else:
+        window = (
+            f"This video is part 2 of 2: it covers seconds {start}-{end} of a {script.totalSeconds}-second lesson and "
+            f"directly follows part 1. Open in the same room, lighting and character pose as the end of part 1, without "
+            f"re-introducing the topic. Treat second {start} of the timeline below as [0s] and perform only the beats "
+            f"that fall in {start}-{end}s.\n\n"
+        )
+    continuity = f"{script.continuity.strip()}\n\n" if script.continuity.strip() else ""
+    return (
+        f"{reference}{window}{continuity}FULL-VIDEO PRODUCTION PROMPT:\n{script.visualPrompt.strip()}\n\n"
+        f"SPOKEN SCRIPT FOR THIS {seconds[index]}-SECOND VIDEO (the character says exactly these words, in a natural "
+        f"teaching voice with accurate lip-sync, adding and omitting nothing, and finishing about half a second before "
+        f"the video ends):\n\"{words.strip()}\""
+    )
+
+
+async def generate_full_video(
+    result_id: str, script: FullScript, client, generator, quality: str = "draft"
+) -> dict:
+    """Render the video: ONE Gemini call up to 15 s, otherwise TWO independent calls of at most 15 s each.
+
+    Paid: only call from an explicit, confirmed user click.
+    """
+    from types import SimpleNamespace
+
+    from app.services.gemini_video_generator import GeminiVideoError
+    from app.services.presenter_image import ensure_presenter_image
+    from app.services.speech_check import check_speech
+
+    check_fits(script)
+    seconds = plan_segments(script.totalSeconds)
+    words = split_script(script.spokenScript, seconds)
+    folder = result_store.result_dir(result_id) / "full_video"
+    folder.mkdir(exist_ok=True)
+    reference = await ensure_presenter_image(
+        SimpleNamespace(
+            resultId=result_id, presenter=script.presenter, setting=script.setting,
+            animated=True, image_name="full_video_presenter.png",
+        ),
+        client,
+    )
+    resolution = DRAFT_RESOLUTION if quality == "draft" else None
+    refs = [reference] if reference else None
+    sem = asyncio.Semaphore(max(1, settings.gemini_video_concurrency))
+
+    def render(index: int) -> Path:
+        number = index + 1
+        dest = folder / f"part-{number}.mp4"
+        prompt = call_prompt(script, index, seconds, words[index], reference is not None)
+        (folder / f"call-{number}.prompt.txt").write_text(prompt, encoding="utf-8")
+        scene = SimpleNamespace(id=f"part-{number}", title=script.title, duration=seconds[index])
+        tmp = dest.with_name(dest.stem + ".tmp.mp4")
+        with httpx.Client(timeout=60, follow_redirects=True) as http:
+            generator._generate_clip(
+                http, None, scene, tmp, prompt=prompt, seconds=seconds[index],
+                reference_images=refs, resolution=resolution,
+            )
+        tmp.replace(dest)
+        return dest
+
+    async def run(index: int) -> Path:
+        async with sem:
+            return await asyncio.to_thread(render, index)
+
+    results = await asyncio.gather(*(run(i) for i in range(len(seconds))), return_exceptions=True)
+    done = [(i, r) for i, r in enumerate(results) if isinstance(r, Path)]
+    failed = [(i, r) for i, r in enumerate(results) if not isinstance(r, Path)]
+    if not done:
+        raise failed[0][1]
+    warning = None
+    if failed:
+        index, error = failed[0]
+        warning = (
+            f"Part {index + 1} could not be generated ({error}). Only the other part was saved, so the video is "
+            f"shorter than the {script.totalSeconds} seconds you asked for."
+        )
+        logger.warning("Video part failed; part=%s error=%s", index + 1, error)
+
+    parts = []
+    for number, (index, path) in enumerate(done, start=1):
+        archive = "single-video.mp4" if len(done) == 1 else f"single-video-part-{number}.mp4"
+        result_store.mirror_video(result_id, path, archive)
+        check = await check_speech(client, path, words[index])
+        parts.append({
+            "part": number,
+            "url": f"/results/{result_id}/full_video/{path.name}",
+            "clipSeconds": seconds[index],
+            "speechMatch": check["match"] if check else None,
+            "transcript": check["transcript"] if check else None,
+        })
+    manifest = {
+        "quality": quality,
+        "totalSeconds": sum(seconds[i] for i, _ in done),
+        "joined": len(parts) == 1,
+        "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "parts": parts,
+        "presenterImage": f"/results/{result_id}/full_video_presenter.png" if reference else None,
+        "warning": warning,
+    }
+    (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest

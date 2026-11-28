@@ -10,6 +10,7 @@ class AgentState(TypedDict, total=False):
     sourceText: str
     audience: str
     duration: int
+    outline: object
     storyboard: Storyboard
     stages: list[str]
     timeline: dict
@@ -41,10 +42,12 @@ class ExplainMotionAgentOrchestrator:
         return {**state, "stages": [*(state.get("stages") or []), "content-understanding"]}
 
     async def _storyboard(self, state: AgentState) -> AgentState:
+        extra = {"outline": state["outline"]} if state.get("outline") else {}
         storyboard = await self.provider.generate(
             state["sourceText"],
             state["audience"],
             state["duration"],
+            **extra,
         )
         return {**state, "storyboard": storyboard, "stages": [*(state.get("stages") or []), "storyboard"]}
 
@@ -82,10 +85,12 @@ class ExplainMotionAgentOrchestrator:
             "stages": [*(state.get("stages") or []), "validation", "delivery"],
         }
 
-    async def run(self, source_text: str, audience: str, duration: int) -> AgentState:
+    async def run(self, source_text: str, audience: str, duration: int, outline=None) -> AgentState:
         state: AgentState = {
             "sourceText": source_text,
             "audience": audience,
             "duration": duration,
         }
+        if outline is not None:
+            state["outline"] = outline
         return await self.graph.ainvoke(state)

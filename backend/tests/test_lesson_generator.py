@@ -1,0 +1,77 @@
+import asyncio
+import json
+
+from app.schemas.storyboard import Lesson, Outline
+from app.services.agent_orchestrator import ExplainMotionAgentOrchestrator
+from app.services.lesson_storyboard_generator import LessonStoryboardGenerator
+from app.services.lesson_generator import SceneContent, duration_for_narration
+
+
+class FakeLLM:
+    async def generate_structured(self, *, instructions, input_text, output_model):
+        if output_model is Outline:
+            return Outline(
+                title="Newton's Laws",
+                flowType="data-flow",
+                scenes=[
+                    {"id": "x", "title": "Why things move", "goal": "hook", "template": "hook"},
+                    {"id": "y", "title": "Push a ball", "goal": "second law", "template": "stage"},
+                    {"id": "z", "title": "Recap", "goal": "summary", "template": "recap"},
+                ],
+            )
+        ctx = json.loads(input_text)
+        tpl = ctx["thisScene"]["template"]
+        lesson = {"template": tpl, "headline": "Why does a ball roll?"}
+        if tpl == "stage":
+            lesson["actors"] = [{"id": "a1", "label": "Ball", "emoji": "⚽", "keyframes": [{"t": 0, "x": 20, "y": 60}, {"t": 1, "x": 80, "y": 60}]}]
+            lesson["arrows"] = [{"id": "r1", "actorId": "a1", "dx": 1, "dy": 0, "label": "Push", "start": 0.1, "end": 0.6}]
+        return SceneContent(narration="A push makes the ball roll faster and faster across the floor.", lesson=Lesson(**lesson))
+
+
+def test_outline_then_storyboard_pipeline():
+    provider = LessonStoryboardGenerator(FakeLLM())
+    outline = asyncio.run(provider.generate_outline("Newton", "Child", 45))
+    assert [s.id for s in outline.scenes] == ["scene-1", "scene-2", "scene-3"]
+    state = asyncio.run(ExplainMotionAgentOrchestrator(provider).run("Explain Newton's laws", "Child", 45, outline=outline))
+    board = state["storyboard"]
+    assert [s.lesson.template for s in board.scenes] == ["hook", "stage", "recap"]
+    assert all(5 <= s.duration <= 10 for s in board.scenes)
+    assert board.scenes[1].lesson.arrows[0].actorId == "a1"
+
+
+def test_duration_bounds():
+    assert duration_for_narration("hi") == 5
+    assert duration_for_narration("word " * 100) == 12
+
+
+def test_api_outline_generate_and_library(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api import storyboards
+    from app.core.config import settings
+    from app.main import app
+
+    monkeypatch.setattr(settings, "results_dir", tmp_path / "results")
+    provider = LessonStoryboardGenerator(FakeLLM())
+    monkeypatch.setattr(storyboards, "get_provider", lambda: provider)
+    client = TestClient(app)
+
+    outline = client.post("/api/storyboards/outline", json={"sourceText": "Explain Newton's laws", "audience": "Child", "duration": 45}).json()
+    assert outline["resultId"]
+    board = client.post(
+        "/api/storyboards/generate",
+        json={"sourceText": "Explain Newton's laws of motion", "audience": "Child", "duration": 45, "outline": outline},
+    ).json()
+    assert board["resultId"] == outline["resultId"]
+
+    listing = client.get("/api/results").json()
+    assert listing[0]["id"] == board["resultId"] and listing[0]["sceneCount"] == 3
+    loaded = client.get(f"/api/results/{board['resultId']}").json()
+    assert loaded["storyboard"]["scenes"][1]["lesson"]["template"] == "stage"
+    assert loaded["outline"]["title"] == "Newton's Laws"
+
+    board["title"] = "Edited"
+    assert client.put(f"/api/results/{board['resultId']}/storyboard", json=board).json() == {"saved": True}
+    assert client.get(f"/api/results/{board['resultId']}").json()["storyboard"]["title"] == "Edited"
+    assert client.delete(f"/api/results/{board['resultId']}").json() == {"deleted": True}
+    assert client.get("/api/results").json() == []

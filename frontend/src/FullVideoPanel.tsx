@@ -1,0 +1,236 @@
+import { useEffect, useState } from 'react';
+import { Clapperboard, FileText, Film, Info, Loader2, Save } from 'lucide-react';
+import { generateFullScript, generateFullVideo, getAssetUrl, getVideoConfig, saveFullScript } from './api';
+import { PartsPlayer } from './PartsPlayer';
+import type { FullScript, FullVideoManifest, Storyboard } from './types';
+
+const DRAFT_DOLLARS_PER_SECOND = 0.023; // listed 360p price; only an estimate
+const SPEECH_WORDS_PER_SECOND = 2.3;
+
+/** Same split the backend uses: up to 15 s is one video, anything longer is exactly two videos of at most 15 s. */
+function splitFor(seconds: number): number[] {
+  if (seconds <= 15) return [seconds];
+  const first = Math.ceil(seconds / 2);
+  return [first, seconds - first];
+}
+
+/**
+ * ONE animated teaching video for the whole topic: one spoken script and one visual production prompt.
+ * Step 1 (GPT): write the script. Step 2 (paid Gemini): render it, only after an explicit, confirmed click.
+ */
+export function FullVideoPanel({
+  board,
+  initialScript = null,
+  initialVideo = null,
+  onResultId,
+}: {
+  board: Storyboard;
+  initialScript?: FullScript | null;
+  initialVideo?: FullVideoManifest | null;
+  onResultId?: (resultId: string) => void;
+}) {
+  const [script, setScript] = useState<FullScript | null>(initialScript);
+  const [video, setVideo] = useState<FullVideoManifest | null>(initialVideo);
+  const [seconds, setSeconds] = useState(initialScript?.totalSeconds ?? 15);
+  const [writing, setWriting] = useState(false);
+  const [rendering, setRendering] = useState(false);
+  const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [model, setModel] = useState('');
+
+  useEffect(() => {
+    getVideoConfig().then((config) => setModel(config.model)).catch(() => setModel(''));
+  }, []);
+
+  async function writeScript() {
+    if (script && !window.confirm('Replace the current script (including your edits) with a new one?')) return;
+    setWriting(true);
+    setError('');
+    try {
+      const result = await generateFullScript(board, seconds);
+      setScript(result.script);
+      setVideo(null);
+      setDirty(false);
+      if (result.resultId !== board.resultId) onResultId?.(result.resultId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not write the script.');
+    } finally {
+      setWriting(false);
+    }
+  }
+
+  async function saveEdits() {
+    if (!script || !board.resultId) return;
+    setError('');
+    try {
+      setScript(await saveFullScript(board.resultId, script));
+      setDirty(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save the script.');
+    }
+  }
+
+  async function renderVideo() {
+    if (!script) return;
+    if (dirty) {
+      setError('Save your script edits first.');
+      return;
+    }
+    const split = splitFor(script.totalSeconds);
+    const estimate = (script.totalSeconds * DRAFT_DOLLARS_PER_SECOND).toFixed(2);
+    const ok = window.confirm(
+      `Generate the draft video (360p, ${script.totalSeconds} seconds)${model ? ` with ${model}` : ''}?\n\n` +
+      (split.length > 1
+        ? `Gemini makes at most 15 seconds per call, so this is ${split.length} videos of ${split.join(' s and ')} s that play one after another (${split.length} paid calls).\n`
+        : 'This is a single paid call.\n') +
+      `Estimated cost: roughly $${estimate}.\nIt runs only because you clicked the button.`,
+    );
+    if (!ok) return;
+    setRendering(true);
+    setError('');
+    try {
+      const manifest = await generateFullVideo(board, 'draft');
+      setVideo(manifest);
+      if (manifest.resultId !== board.resultId) onResultId?.(manifest.resultId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Video generation failed.');
+    } finally {
+      setRendering(false);
+    }
+  }
+
+  function edit(patch: Partial<FullScript>) {
+    setScript((current) => current && { ...current, ...patch });
+    setDirty(true);
+  }
+
+  const words = script ? script.spokenScript.trim().split(/\s+/).filter(Boolean).length : 0;
+  const speechSeconds = Math.ceil(words / SPEECH_WORDS_PER_SECOND);
+  const tooLong = script ? speechSeconds + 1 > script.totalSeconds : false;
+  const fill = script ? Math.min(100, Math.round(((speechSeconds + 1) / script.totalSeconds) * 100)) : 0;
+  const split = splitFor(script?.totalSeconds ?? seconds);
+
+  return (
+    <div className="f-group">
+      <div className="block">
+        <div className="block-title">
+          <b>1 · Write the script</b>
+          <span className="pill">GPT · no video yet</span>
+        </div>
+        <div className="row">
+          <div>
+            <label className="f-label" htmlFor="fv-length">Video length</label>
+            <select id="fv-length" className="f-select" value={seconds} onChange={(event) => setSeconds(Number(event.target.value))}>
+              <option value={10}>10 seconds</option>
+              <option value={15}>15 seconds · one video</option>
+              <option value={20}>20 seconds · two videos</option>
+              <option value={25}>25 seconds · two videos</option>
+              <option value={30}>30 seconds · two videos of 15 s</option>
+            </select>
+          </div>
+          <div style={{ alignSelf: 'flex-end' }}>
+            <button className="btn btn-soft" style={{ height: 40 }} disabled={writing} onClick={writeScript}>
+              {writing ? <Loader2 className="spin" size={15} /> : <FileText size={15} />}
+              {script ? 'Rewrite the script' : 'Generate the video script'}
+            </button>
+          </div>
+        </div>
+        <p className="note" style={{ marginTop: 12 }}>
+          <Info size={14} />
+          <span>
+            Gemini makes at most 15 seconds per call. {seconds <= 15
+              ? <>This length is <b>one video</b> from one call.</>
+              : <>{seconds} seconds becomes <b>two videos of {split.join(' s and ')} s</b> that play one after another.</>}{' '}
+            You still write and edit just one script and one prompt.
+          </span>
+        </p>
+        {error && <p className="note note-error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
+
+        {script && (
+          <div className="f-group" style={{ marginTop: 16 }}>
+            <div>
+              <div className="row-between" style={{ marginBottom: 6 }}>
+                <label className="f-label" htmlFor="fv-script" style={{ margin: 0 }}>Spoken script</label>
+                <span className="mono muted" style={{ fontSize: 10 }}>{words} words · about {speechSeconds}s of speech in {script.totalSeconds}s</span>
+              </div>
+              <textarea id="fv-script" className="f-area" rows={6} value={script.spokenScript} onChange={(event) => edit({ spokenScript: event.target.value })} />
+              <div className={`speech-meter${tooLong ? ' over' : ''}`} style={{ marginTop: 8 }} aria-hidden="true"><span style={{ width: `${fill}%` }} /></div>
+              {tooLong && <p className="note note-error" style={{ marginTop: 8 }}>This script is too long to speak in {script.totalSeconds} seconds. Shorten it.</p>}
+            </div>
+
+            <div>
+              <label className="f-label" htmlFor="fv-prompt">Visual production prompt · whole video</label>
+              <textarea id="fv-prompt" className="f-area mono" rows={14} value={script.visualPrompt} onChange={(event) => edit({ visualPrompt: event.target.value })} />
+            </div>
+
+            <details className="fold">
+              <summary>Character, setting and production bible</summary>
+              <div className="fold-body">
+                <div><label className="f-label">Character</label><textarea className="f-area" rows={4} value={script.presenter} onChange={(event) => edit({ presenter: event.target.value })} /></div>
+                <div><label className="f-label">Setting</label><textarea className="f-area" rows={3} value={script.setting} onChange={(event) => edit({ setting: event.target.value })} /></div>
+                <div><label className="f-label">Continuity <small>added to every Gemini call</small></label><textarea className="f-area" rows={4} value={script.continuity} onChange={(event) => edit({ continuity: event.target.value })} /></div>
+                <div><label className="f-label">Production bible</label><textarea className="f-area mono" rows={10} value={script.bible} onChange={(event) => edit({ bible: event.target.value })} /></div>
+              </div>
+            </details>
+
+            <div className="row-between">
+              <span className="muted" style={{ fontSize: 11.5 }}>{dirty ? 'You have unsaved edits.' : 'All edits saved to the Library.'}</span>
+              <button className="btn btn-ghost" disabled={!dirty} onClick={saveEdits}><Save size={14} /> Save edits</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {script && (
+        <div className="block">
+          <div className="block-title">
+            <b>2 · Generate the video</b>
+            <span className="row">
+              <span className="pill pill-dark">{model || 'video model'}</span>
+              <span className="pill pill-warm">paid · draft 360p</span>
+            </span>
+          </div>
+          <div className="row">
+            <button className="btn btn-solid btn-lg" disabled={rendering || dirty || tooLong} onClick={renderVideo}>
+              {rendering ? <Loader2 className="spin" size={16} /> : <Film size={16} />}
+              Generate draft video
+            </button>
+            <span className="muted" style={{ fontSize: 11.5 }}>
+              {split.length > 1 ? `${split.length} videos · ` : ''}about ${(script.totalSeconds * DRAFT_DOLLARS_PER_SECOND).toFixed(2)} · asks you to confirm first
+            </span>
+          </div>
+          {dirty && <p className="note note-warn" style={{ marginTop: 12 }}>Save your script edits before generating.</p>}
+          {rendering && (
+            <p className="note" style={{ marginTop: 12 }}>
+              <Loader2 className="spin" size={14} />
+              <span>Generating {split.length > 1 ? `${split.length} videos` : 'the video'}… this can take several minutes. You can keep editing.</span>
+            </p>
+          )}
+
+          <div style={{ marginTop: 16 }}>
+            {video ? (
+              <div className="f-group">
+                {video.presenterImage && (
+                  <div className="presenter-ref">
+                    <img src={getAssetUrl(video.presenterImage)} alt="Character reference" />
+                    <small>Character reference image, sent with every Gemini call so the character stays the same.</small>
+                  </div>
+                )}
+                <PartsPlayer parts={video.parts} />
+                {video.warning && <p className="note note-warn" role="alert">{video.warning}</p>}
+                <p className="note note-ok">
+                  <Clapperboard size={14} />
+                  <span>Draft quality · {video.totalSeconds}s · saved in the Library and in generated_videos.</span>
+                </p>
+              </div>
+            ) : (
+              <div className="video-empty">
+                <div><Film size={24} /><div>Your video will appear here.</div></div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

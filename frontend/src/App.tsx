@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import {
   generate,
+  generateOutline,
+  getResult,
+  saveStoryboard,
   getAssetUrl,
   getNarrationVoices,
   regenerate,
@@ -26,7 +29,13 @@ import {
   regenerateVisual,
   exportStoryboard,
 } from './api';
-import { Player, type PlayerRef } from '@remotion/player';
+import { ScenePreview } from './ScenePreview';
+import { FlowStep } from './FlowStep';
+import { OutlineEditor } from './OutlineEditor';
+import { VideoStudio } from './VideoStudio';
+import { Library } from './Library';
+import type { FullScript, FullVideoManifest, MasterScript } from './types';
+import { LessonEditor } from './LessonEditor';
 import {
   getSceneStartFrame,
   getStoryboardDurationInFrames,
@@ -40,6 +49,8 @@ import { getSceneAnimationDuration, SceneTransitionManager } from './animationEn
 import { PlaybackController } from './playbackController';
 import { synchronizeAudioPlayback } from './audioPlayback';
 import type {
+  Outline,
+  LessonTemplate,
   AnimationInstruction,
   CameraInstruction,
   CharacterExpression,
@@ -81,6 +92,14 @@ function getScenePlaybackDuration(scene: Scene, speechEnabled: boolean, speechRa
 export default function App() {
   const [source, setSource] = useState(sample);
   const [board, setBoard] = useState<Storyboard | null>(null);
+  const [outline, setOutline] = useState<Outline | null>(null);
+  const [view, setView] = useState<'studio' | 'library'>('studio');
+  const [viewKey, setViewKey] = useState(0);
+  const [loadedVideos, setLoadedVideos] = useState<Record<string, string>>({});
+  const [loadedPresenter, setLoadedPresenter] = useState<string | null>(null);
+  const [loadedMaster, setLoadedMaster] = useState<MasterScript | null>(null);
+  const [loadedScript, setLoadedScript] = useState<FullScript | null>(null);
+  const [loadedVideo, setLoadedVideo] = useState<FullVideoManifest | null>(null);
   const [selected, setSelected] = useState('');
   const [audience, setAudience] = useState('Non-technical business stakeholders');
   const [duration, setDuration] = useState(90);
@@ -105,7 +124,6 @@ export default function App() {
   const [speechError, setSpeechError] = useState('');
   const elapsedRef = useRef(0);
   const playbackController = useRef(new PlaybackController());
-  const remotionPlayer = useRef<PlayerRef>(null);
   const sceneTransitionManager = useRef(new SceneTransitionManager());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speechRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -134,20 +152,6 @@ export default function App() {
     ? getScenePlaybackDuration(active, speechSupported, speechRate)
     : 0;
   const storyboardFrameCount = board ? getStoryboardDurationInFrames(board) : 1;
-
-  useEffect(() => {
-    if (!board || !active) return;
-    const sceneStart = getSceneStartFrame(board, active.id);
-    const sceneFrames = Math.max(
-      1,
-      Math.ceil(Math.max(active.duration, active.narrationAudio?.audioDuration || 0) * REMOTION_FPS),
-    );
-    const localFrame = Math.min(
-      sceneFrames - 1,
-      Math.floor((elapsed / 1000) * REMOTION_FPS),
-    );
-    remotionPlayer.current?.seekTo(sceneStart + localFrame);
-  }, [active, board, elapsed]);
 
   useEffect(() => () => sceneTransitionManager.current.dispose(), []);
 
@@ -360,19 +364,110 @@ export default function App() {
     }
   }
 
-  async function create() {
+  async function openResult(id: string) {
+    setError('');
+    try {
+      const result = await getResult(id);
+      setSource(result.request.sourceText);
+      setAudience(result.request.audience);
+      setDuration(result.request.duration);
+      setViewKey((value) => value + 1);
+      setLoadedVideos(result.videos);
+      setLoadedPresenter(result.presenterImage ?? null);
+      setLoadedMaster(result.script ?? null);
+      setLoadedScript(result.fullScript ?? null);
+      setLoadedVideo(result.fullVideo ?? null);
+      setOutline(result.storyboard ? null : result.outline);
+      setBoard(result.storyboard);
+      if (result.storyboard?.scenes[0]) setSelected(result.storyboard.scenes[0].id);
+      setView('studio');
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
+
+  // Keep the saved files in sync with edits (debounced).
+  useEffect(() => {
+    const id = board?.resultId;
+    if (!board || !id) return;
+    const timer = window.setTimeout(() => {
+      saveStoryboard(id, board).catch(() => undefined);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [board]);
+
+  async function plan() {
     setBusy(true);
     setError('');
     try {
-      const generated = await generate(source, audience, duration);
-      setBoard(generated);
-      const firstScene = generated.scenes[0];
-      if (firstScene) transitionScene(firstScene.id, false, firstScene);
+      setOutline(await generateOutline(source, audience, duration));
+      setBoard(null);
+      setViewKey((value) => value + 1);
+      setLoadedVideos({});
+      setLoadedPresenter(null);
+      setLoadedMaster(null);
+      setLoadedScript(null);
+      setLoadedVideo(null);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function createFromOutline() {
+    if (!outline) return;
+    setBusy(true);
+    setError('');
+    try {
+      const generated = await generate(source, audience, duration, outline);
+      setBoard(generated);
+      setViewKey((value) => value + 1);
+      setOutline(null);
+      const firstScene = generated.scenes[0];
+      if (firstScene) setSelected(firstScene.id);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function patchOutlineScene(index: number, patch: Partial<Outline['scenes'][number]>) {
+    setOutline((current) => current && ({
+      ...current,
+      scenes: current.scenes.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    }));
+  }
+
+  function moveOutlineScene(index: number, direction: -1 | 1) {
+    setOutline((current) => {
+      if (!current) return current;
+      const target = index + direction;
+      if (target < 0 || target >= current.scenes.length) return current;
+      const scenes = [...current.scenes];
+      [scenes[index], scenes[target]] = [scenes[target], scenes[index]];
+      return { ...current, scenes: scenes.map((item, i) => ({ ...item, id: `scene-${i + 1}` })) };
+    });
+  }
+
+  function removeOutlineScene(index: number) {
+    setOutline((current) => current && current.scenes.length > 2 ? ({
+      ...current,
+      scenes: current.scenes.filter((_, i) => i !== index).map((item, i) => ({ ...item, id: `scene-${i + 1}` })),
+    }) : current);
+  }
+
+  function addOutlineScene() {
+    setOutline((current) => current && current.scenes.length < 10 ? ({
+      ...current,
+      scenes: [...current.scenes, {
+        id: `scene-${current.scenes.length + 1}`,
+        title: 'New scene',
+        goal: 'Explain one more idea',
+        template: 'steps' as LessonTemplate,
+      }],
+    }) : current);
   }
 
   function patchScene(patch: Partial<Scene>) {
@@ -558,7 +653,7 @@ export default function App() {
   }
 
   function selectScene(sceneId: string) {
-    transitionScene(sceneId);
+    setSelected(sceneId);
   }
 
   function navigateScene(delta: number) {
@@ -626,6 +721,10 @@ export default function App() {
           <div><b>ExplainMotion</b><small>AI STORY STUDIO</small></div>
         </div>
         <div className="top-right">
+          <nav className="top-nav">
+            <button className={view === 'studio' ? 'active' : ''} onClick={() => setView('studio')}>Studio</button>
+            <button className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}>Library</button>
+          </nav>
           <span className="status-dot" /> Hackathon workspace
           {board && (
             <>
@@ -644,6 +743,7 @@ export default function App() {
       </header>
 
       <main>
+        {view === 'library' ? <Library onOpen={openResult} /> : (<>
         <section className="hero">
           <div>
             <div className="eyebrow"><Sparkles size={14} /> FROM COMPLEXITY TO CLARITY</div>
@@ -672,14 +772,14 @@ export default function App() {
             <div className="field">
               <label>VIDEO LENGTH</label>
               <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
-                <option value={45}>45 seconds</option><option value={60}>60 seconds</option>
+                <option value={30}>30 seconds</option><option value={45}>45 seconds</option><option value={60}>60 seconds</option>
                 <option value={90}>90 seconds</option><option value={120}>2 minutes</option>
               </select>
             </div>
-            <button className="primary full" disabled={busy || source.trim().length < 20} onClick={create}>
-              <WandSparkles size={17} />{busy ? 'Generating storyboard + visuals...' : 'Generate storyboard'}
+            <button className="primary full" disabled={busy || source.trim().length < 20} onClick={plan}>
+              <WandSparkles size={17} />{busy && !outline ? 'Planning scenes...' : 'Plan scenes'}
             </button>
-            <p className="hint">AI will extract the key concepts and organize them into scenes.</p>
+            <p className="hint">Step 1: AI plans the lesson as scenes. Review them, then create the video.</p>
             {error && <div className="error">{error}</div>}
           </aside>
 
@@ -688,16 +788,28 @@ export default function App() {
               <span className="step">02</span>
               <div>
                 <h2>Storyboard editor</h2>
-                <p>{board ? `${board.scenes.length} scenes · ${board.totalDuration}s planned` : 'Your generated scenes will appear here'}</p>
+                <p>{board ? `${board.scenes.length} scenes · ${board.totalDuration}s planned` : outline ? `${outline.scenes.length} planned scenes · review, then create` : 'Your generated scenes will appear here'}</p>
               </div>
               {board && <button className="icon-button" onClick={addScene} title="Add scene"><Plus size={18} /></button>}
             </div>
 
-            {!board ? (
+            {!board && outline ? (
+              <OutlineEditor
+                outline={outline}
+                duration={duration}
+                busy={busy}
+                onChange={setOutline}
+                onPatchScene={patchOutlineScene}
+                onMove={moveOutlineScene}
+                onRemove={removeOutlineScene}
+                onAdd={addOutlineScene}
+                onCreate={createFromOutline}
+              />
+            ) : !board ? (
               <div className="empty">
                 <div className="empty-icon"><Clapperboard size={30} /></div>
                 <h3>Your story starts here</h3>
-                <p>Enter content on the left and generate your first storyboard.</p>
+                <p>Describe what to teach on the left, then plan the scenes.</p>
                 <div className="empty-steps"><span>01 Understand</span><span>02 Structure</span><span>03 Animate</span></div>
               </div>
             ) : (
@@ -711,7 +823,7 @@ export default function App() {
                         onClick={() => selectScene(scene.id)}
                       >
                         <span className="scene-num">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="scene-name"><b>{scene.title}</b><small>{scene.duration}s · {scene.visualType}</small></span>
+                        <span className="scene-name"><b>{scene.title}</b><small>{scene.duration}s · {scene.lesson?.template ?? scene.visualType}</small></span>
                         <span className="reorder">
                           <span onClick={(event) => { event.stopPropagation(); moveScene(index, -1); }}><ChevronUp size={13} /></span>
                           <span onClick={(event) => { event.stopPropagation(); moveScene(index, 1); }}><ChevronDown size={13} /></span>
@@ -732,6 +844,9 @@ export default function App() {
                       <textarea className="narration" value={active.narration} onChange={(event) => patchScene({ narration: event.target.value })} />
                       <label>VISUAL DESCRIPTION</label>
                       <textarea className="visual-input" value={active.visualPrompt} onChange={(event) => patchScene({ visualPrompt: event.target.value })} />
+                      {active.lesson && <LessonEditor lesson={active.lesson} onChange={(lesson) => patchScene({ lesson })} />}
+                      {!active.lesson && (
+                        <>
                       <label>EDITABLE ELEMENT LABELS</label>
                       <div className="scene-label-list">
                         {active.elements.map((element, index) => (
@@ -782,10 +897,13 @@ export default function App() {
                         ))}
                         <button className="annotation-add" onClick={addAnnotation}>+ Add annotation</button>
                       </div>
+                        </>
+                      )}
                       <div className="duration-row">
                         <label>DURATION (SECONDS)</label>
                         <input type="number" min={2} max={60} value={active.duration} onChange={(event) => patchScene({ duration: Number(event.target.value) })} />
                       </div>
+                      {!active.lesson && (
                       <div className="motion-editor">
                         <label>CAMERA MOVEMENT</label>
                         <select
@@ -966,6 +1084,7 @@ export default function App() {
                           </div>
                         ))}
                       </div>
+                      )}
                       <div className="regen">
                         <div className="regen-title"><RefreshCw size={14} /> REGENERATE THIS SCENE</div>
                         <select value={mode} onChange={(event) => setMode(event.target.value)}>
@@ -990,251 +1109,40 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="preview">
-                  <div className="preview-head">
-                    <div><span className="step">03</span><b>Motion preview</b></div>
-                    <div className="preview-actions">
-                      <button className="play-full" onClick={playFullStoryboard}>
-                        <Play size={13} /> Play full storyboard
-                      </button>
-                      <span className="preview-label">LIVE SCENE PREVIEW</span>
-                    </div>
-                  </div>
-                  {active && (
-                    <>
-                      <div className="remotion-preview">
-                        <b>Deterministic Remotion preview</b>
-                        <Player
-                          ref={remotionPlayer}
-                          key={board.id}
-                          component={RemotionStoryboard}
-                          inputProps={{
-                            storyboard: board,
-                            assetBaseUrl: getAssetUrl('/'),
-                            reducedMotion,
-                          }}
-                          durationInFrames={storyboardFrameCount}
-                          compositionWidth={REMOTION_WIDTH}
-                          compositionHeight={REMOTION_HEIGHT}
-                          fps={REMOTION_FPS}
-                          style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: 10 }}
-                        />
-                      </div>
-                      <div className="playback">
-                        <div className="playback-controls">
-                          <button aria-label="Previous scene" title="Previous scene" disabled={activeIndex <= 0} onClick={() => navigateScene(-1)}>
-                            <ChevronLeft size={17} />
-                          </button>
-                          <button className="play-toggle" aria-label={playing ? 'Pause' : elapsed > 0 ? 'Resume' : 'Play'} onClick={togglePlayback}>
-                            {playing ? <Pause size={16} /> : <Play size={16} />}
-                            <span>{playing ? 'Pause' : elapsed > 0 && elapsed < activePlaybackDuration ? 'Resume' : 'Play'}</span>
-                          </button>
-                          <button aria-label="Restart scene" title="Restart scene" onClick={() => resetPlayback(true)}>
-                            <RotateCcw size={16} />
-                          </button>
-                          <button aria-label="Next scene" title="Next scene" disabled={activeIndex >= board.scenes.length - 1} onClick={() => navigateScene(1)}>
-                            <ChevronRight size={17} />
-                          </button>
-                          <button
-                            className="voice-toggle"
-                            aria-label={voiceEnabled ? 'Turn spoken narration off' : 'Turn spoken narration on'}
-                            aria-pressed={voiceEnabled}
-                            title={hasGeneratedNarration ? 'Mute narration' : 'Mute browser speech narration'}
-                            onClick={toggleVoiceNarration}
-                          >
-                            {voiceEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                            <span>{voiceEnabled ? 'Voice on' : 'Voice off'}</span>
-                          </button>
-                          <label className="volume-control">
-                            <span className="sr-only">Narration volume</span>
-                            <input
-                              type="range"
-                              aria-label="Narration volume"
-                              min="0"
-                              max="1"
-                              step="0.05"
-                              value={audioVolume}
-                              onChange={(event) => setAudioVolume(Number(event.target.value))}
-                            />
-                          </label>
-                          <select
-                            className="speech-select"
-                            aria-label="OpenAI narration voice"
-                            value={selectedNarrationVoiceId}
-                            disabled={narrationVoices.length === 0 || narrationBusy}
-                            onChange={(event) => setSelectedNarrationVoiceId(event.target.value)}
-                          >
-                            {narrationVoices.map((voice) => (
-                              <option key={voice.id} value={voice.id}>{voice.name}</option>
-                            ))}
-                          </select>
-                          <select
-                            className="speech-select"
-                            aria-label="Browser narration voice"
-                            value={selectedVoiceURI}
-                            disabled={!speechSupported || playing || speechVoices.length === 0}
-                            onChange={(event) => {
-                              setSelectedVoiceURI(event.target.value);
-                            }}
-                          >
-                            <option value="">Automatic English voice</option>
-                            {speechVoices.map((voice) => (
-                              <option key={voice.voiceURI} value={voice.voiceURI}>
-                                {voice.name} ({voice.lang})
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            className="speech-select speech-rate"
-                            aria-label="Narration speed"
-                            value={speechRate}
-                            disabled={!speechSupported || playing}
-                            onChange={(event) => {
-                              setSpeechRate(Number(event.target.value));
-                            }}
-                          >
-                            <option value={0.85}>Slow</option>
-                            <option value={0.95}>Natural</option>
-                            <option value={1.05}>Fast</option>
-                          </select>
-                        </div>
-                        <div className="playback-progress">
-                          <div className="progress-meta">
-                            <span>SCENE {String(activeIndex + 1).padStart(2, '0')} / {String(board.scenes.length).padStart(2, '0')}</span>
-                            <span>{formatTime(completedDuration + elapsed)} / {formatTime(storyboardDuration)}</span>
-                          </div>
-                          <div
-                            className="progress-track"
-                            role="progressbar"
-                            aria-label="Storyboard progress"
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={Math.round(totalProgress)}
-                          >
-                            <span style={{ width: `${totalProgress}%` }} />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="narration-audio-panel">
-                        <div className="narration-audio-status">
-                          Narration audio: {active.narrationAudio?.generationStatus || 'not generated'}
-                          {active.narrationAudio?.generationStatus === 'ready'
-                            ? ` (${active.narrationAudio.voiceId})`
-                            : ''}
-                          {active.narrationAudio?.generationError
-                            ? ` — ${active.narrationAudio.generationError}`
-                            : ''}
-                        </div>
-                        {selectedNarrationVoiceId === 'browser' ? (
-                          <span className="narration-audio-status">
-                            Demo mode uses browser speech; no audio file is generated.
-                          </span>
-                        ) : (
-                          <button
-                            className="secondary"
-                            disabled={narrationBusy || busy || playing || narrationVoices.length === 0}
-                            onClick={regenerateSceneNarration}
-                          >
-                            <Sparkles size={15} />
-                            {narrationBusy
-                              ? 'Generating narration...'
-                              : active.narrationAudio?.generationStatus === 'ready'
-                                ? 'Regenerate narration'
-                                : 'Generate narration'}
-                          </button>
-                        )}
-                        {voiceOptionsError && (
-                          <p className="voice-message" role="status">{voiceOptionsError}</p>
-                        )}
-                        {active.narrationAudio?.generationStatus === 'ready'
-                          && active.narrationAudio.audioAssetUrl && (
-                            <audio
-                              key={`${active.id}:${active.narrationAudio.audioAssetUrl}`}
-                              ref={audioRef}
-                              src={getAssetUrl(active.narrationAudio.audioAssetUrl)}
-                              controls
-                              preload="metadata"
-                              aria-label={`Preview narration for ${active.title}`}
-                              onTimeUpdate={synchronizeSceneClockFromAudio}
-                              onSeeked={synchronizeSceneClockFromAudio}
-                            />
-                          )}
-                      </div>
-                      {speechError && <p className="voice-message" role="status">{speechError}</p>}
-                      {!speechSupported && (
-                        <p className="voice-message">Browser speech is unavailable; captions remain enabled.</p>
-                      )}
-                      <div className="timeline-editor" aria-label="Story timeline editor">
-                        <div className="timeline-head">
-                          <b>Timeline</b>
-                          <span>{formatTime(storyboardDuration)}</span>
-                        </div>
-                        <div className="timeline-track timeline-track--scenes">
-                          <span className="timeline-track-label">Scenes</span>
-                          <div className="timeline-lane">
-                            {board.scenes.map((scene) => (
-                              <button
-                                key={scene.id}
-                                className={`timeline-block ${scene.id === active.id ? 'selected' : ''}`}
-                                style={{ width: `${Math.max(12, scene.duration / Math.max(board.totalDuration, 1) * 100)}%` }}
-                                onClick={() => selectScene(scene.id)}
-                                title={scene.title}
-                              >
-                                {scene.order}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="timeline-track">
-                          <span className="timeline-track-label">Audio</span>
-                          <div className="timeline-lane">
-                            <span className="timeline-audio" style={{ width: `${Math.min(100, activePlaybackDuration / Math.max(storyboardDuration, 1) * 100)}%` }}>
-                              {active.narrationAudio?.generationStatus === 'ready' ? 'Generated narration' : 'Narration'}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="timeline-track">
-                          <span className="timeline-track-label">Subtitles</span>
-                          <div className="timeline-lane">
-                            {(active.subtitles || []).map((subtitle, index) => (
-                              <span
-                                key={`${subtitle.startTime}-${index}`}
-                                className="timeline-caption"
-                                style={{
-                                  left: `${subtitle.startTime / Math.max(active.duration, 1) * 100}%`,
-                                  width: `${Math.max(8, (subtitle.endTime - subtitle.startTime) / active.duration * 100)}%`,
-                                }}
-                                title={subtitle.text}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                        {active.elements.map((element) => (
-                          <div className="timeline-track" key={element.id}>
-                            <span className="timeline-track-label">{element.label}</span>
-                            <div className="timeline-lane">
-                              {element.animations.map((animation, index) => (
-                                <span
-                                  key={`${element.id}-${index}`}
-                                  className="timeline-keyframe"
-                                  style={{
-                                    left: `${animation.delay / Math.max(activePlaybackDuration, 1) * 100}%`,
-                                    width: `${Math.max(4, animation.duration / Math.max(activePlaybackDuration, 1) * 100)}%`,
-                                  }}
-                                  title={`${animation.type} · ${animation.delay}ms to ${animation.delay + animation.duration}ms`}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
+                <div className="studio">
+                  <FlowStep
+                    n="03"
+                    title="Explainer preview"
+                    subtitle="Plays your scenes with the voice-over. Free and instant, nothing is sent to Gemini."
+                    actions={<span className="pill">plays with voice-over</span>}
+                  >
+                    <ScenePreview board={board} activeId={active?.id || ''} onActiveChange={selectScene} />
+                  </FlowStep>
+                  <FlowStep
+                    n="04"
+                    title="AI video"
+                    subtitle="Turn the lesson into a real animated video with Gemini. It only runs when you click and confirm."
+                    actions={<span className="pill pill-warm">paid · on request</span>}
+                    last
+                  >
+                    <VideoStudio
+                      key={`studio-${viewKey}`}
+                      board={board}
+                      active={active}
+                      loadedVideos={loadedVideos}
+                      loadedPresenter={loadedPresenter}
+                      loadedMaster={loadedMaster}
+                      loadedScript={loadedScript}
+                      loadedVideo={loadedVideo}
+                      onResultId={(resultId) => setBoard((current) => (current && !current.resultId ? { ...current, resultId } : current))}
+                    />
+                  </FlowStep>
                 </div>
               </>
             )}
           </section>
         </section>
+        </>)}
 
         <footer>
           <span>EXPLAINMOTION AI</span><span>Make every idea easier to understand.</span><span>HACKATHON EDITION · 0.1</span>

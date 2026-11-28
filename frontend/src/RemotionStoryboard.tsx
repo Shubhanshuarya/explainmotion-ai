@@ -8,6 +8,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import { LessonScene } from './LessonScene';
 import { FrameAnimationRegistry } from './frameAnimationEngine';
 import type {
   AnimationPosition,
@@ -540,6 +541,17 @@ export function RemotionScene({
   );
 }
 
+function SceneAudio({
+  scene,
+  renderAssets,
+  assetBaseUrl,
+}: { scene: Scene } & Pick<RemotionStoryboardProps, 'renderAssets' | 'assetBaseUrl'>) {
+  const audio = scene.narrationAudio;
+  if (!audio || audio.generationStatus !== 'ready') return null;
+  const src = resolveAsset(`audio:${audio.assetId || ''}`, audio.audioAssetUrl, { renderAssets, assetBaseUrl });
+  return src ? <Audio src={src} /> : null;
+}
+
 function CharacterOverlay({
   character,
   elapsedSeconds,
@@ -590,13 +602,18 @@ export function RemotionStoryboard(props: RemotionStoryboardProps) {
             durationInFrames={durationInFrames}
             name={scene.title}
           >
-            <RemotionScene
+            {scene.lesson ? (<>
+              <LessonScene scene={scene} />
+              {props.includeAudio && (
+                <SceneAudio scene={scene} renderAssets={props.renderAssets} assetBaseUrl={props.assetBaseUrl} />
+              )}
+            </>) : <RemotionScene
               scene={scene}
               renderAssets={props.renderAssets}
               assetBaseUrl={props.assetBaseUrl}
               includeAudio={props.includeAudio}
               reducedMotion={props.reducedMotion}
-            />
+            />}
           </Sequence>
         );
       })}

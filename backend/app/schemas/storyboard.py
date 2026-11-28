@@ -297,6 +297,63 @@ class SceneAnnotation(BaseModel):
     )
 
 
+LessonTemplate = Literal["hook", "steps", "stage", "equation", "compare", "recap"]
+
+
+class LessonItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str = Field(max_length=60)
+    detail: str = Field(default="", max_length=140)
+    icon: str = Field(default="", max_length=8)
+    side: Literal["left", "right"] | None = None
+
+
+class LessonKeyframe(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    t: float = Field(ge=0, le=1)
+    x: float = Field(ge=0, le=100)
+    y: float = Field(ge=0, le=100)
+
+
+class LessonActor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str = Field(max_length=40)
+    emoji: str = Field(default="", max_length=8)
+    keyframes: list[LessonKeyframe] = Field(min_length=1, max_length=6)
+
+
+class LessonArrow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    actorId: str
+    dx: float = Field(ge=-1, le=1)
+    dy: float = Field(ge=-1, le=1)
+    label: str = Field(default="", max_length=40)
+    start: float = Field(default=0, ge=0, le=1)
+    end: float = Field(default=1, ge=0, le=1)
+
+
+class Lesson(BaseModel):
+    """Editable, template-driven teaching content for one scene."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template: LessonTemplate
+    headline: str = Field(max_length=90)
+    subline: str = Field(default="", max_length=160)
+    formula: str | None = Field(default=None, max_length=80)
+    takeaway: str = Field(default="", max_length=140)
+    items: list[LessonItem] = Field(default_factory=list, max_length=6)
+    actors: list[LessonActor] = Field(default_factory=list, max_length=4)
+    arrows: list[LessonArrow] = Field(default_factory=list, max_length=6)
+
+
 class Scene(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -330,6 +387,7 @@ class Scene(BaseModel):
     imageGenerationStatus: VisualAssetStatus = "disabled"
     imageGenerationError: str | None = None
     narrationAudio: NarrationAudio | None = None
+    lesson: Lesson | None = None
 
     @model_validator(mode="after")
     def add_legacy_element_animations(self):
@@ -379,11 +437,16 @@ class Storyboard(BaseModel):
     targetAudience: str
     totalDuration: int = Field(ge=1)
     scenes: list[Scene] = Field(min_length=1)
+    resultId: str | None = None
+    teachingLevel: str = ""
+    presenter: str = ""
+    setting: str = ""
 
 class GenerateRequest(BaseModel):
     sourceText: str = Field(min_length=20)
     audience: str = "Non-technical business stakeholders"
     duration: int = Field(default=90, ge=15, le=300)
+    outline: "Outline | None" = None
 
 class RegenerateRequest(BaseModel):
     sourceText: str = Field(min_length=20)
@@ -400,3 +463,36 @@ class RegenerateVisualRequest(BaseModel):
 class RegenerateNarrationRequest(BaseModel):
     scene: Scene
     voiceId: str = Field(min_length=1, max_length=64)
+
+
+class OutlineScene(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    title: str = Field(max_length=80)
+    goal: str = Field(max_length=200)
+    template: LessonTemplate
+
+
+class Outline(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(max_length=100)
+    description: str = Field(default="", max_length=300)
+    flowType: Literal[
+        "user-flow", "data-flow", "process-flow", "timeline", "comparison", "architecture", "sequence-diagram"
+    ] = "process-flow"
+    scenes: list[OutlineScene] = Field(min_length=2, max_length=10)
+    teachingLevel: str = Field(default="", max_length=700)
+    presenter: str = Field(default="", max_length=900)
+    setting: str = Field(default="", max_length=600)
+    resultId: str | None = None
+
+
+class OutlineRequest(BaseModel):
+    sourceText: str = Field(min_length=3)
+    audience: str = "Student"
+    duration: int = Field(default=45, ge=15, le=300)
+
+
+GenerateRequest.model_rebuild()

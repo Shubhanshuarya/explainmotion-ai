@@ -9,3 +9,5 @@ backend/generated_audio/
 *.pyc
 *.tsbuildinfo
 .DS_Store
+backend/results/
+backend/generated_videos/

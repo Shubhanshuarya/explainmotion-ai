@@ -174,6 +174,32 @@ export type VisualLayer = {
   position?: ScenePosition | null;
   animations: AnimationInstruction[];
 };
+export type LessonTemplate = 'hook' | 'steps' | 'stage' | 'equation' | 'compare' | 'recap';
+export type LessonItem = { id: string; label: string; detail: string; icon: string; side: 'left' | 'right' | null };
+export type LessonKeyframe = { t: number; x: number; y: number };
+export type LessonActor = { id: string; label: string; emoji: string; keyframes: LessonKeyframe[] };
+export type LessonArrow = { id: string; actorId: string; dx: number; dy: number; label: string; start: number; end: number };
+export type Lesson = {
+  template: LessonTemplate;
+  headline: string;
+  subline: string;
+  formula: string | null;
+  takeaway: string;
+  items: LessonItem[];
+  actors: LessonActor[];
+  arrows: LessonArrow[];
+};
+export type OutlineScene = { id: string; title: string; goal: string; template: LessonTemplate };
+export type Outline = {
+  title: string;
+  description: string;
+  flowType: 'user-flow' | 'data-flow' | 'process-flow' | 'timeline' | 'comparison' | 'architecture' | 'sequence-diagram';
+  scenes: OutlineScene[];
+  resultId?: string | null;
+  teachingLevel?: string;
+  presenter?: string;
+  setting?: string;
+};
 export type Scene = {
   id: string;
   order: number;
@@ -203,5 +229,56 @@ export type Scene = {
   imageGenerationStatus: VisualAssetStatus;
   imageGenerationError: string | null;
   narrationAudio: NarrationAudio | null;
+  lesson?: Lesson | null;
 };
-export type Storyboard = { id: string; title: string; description: string; targetAudience: string; totalDuration: number; scenes: Scene[] };
+export type Storyboard = { id: string; title: string; description: string; targetAudience: string; totalDuration: number; scenes: Scene[]; resultId?: string | null; teachingLevel?: string; presenter?: string; setting?: string };
+
+export type ResultMeta = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  audience: string;
+  duration: number;
+  status: 'planned' | 'ready';
+  sceneCount: number;
+  totalDuration?: number;
+  hasVideo: boolean;
+  videoCount?: number;
+};
+export type LoadedResult = {
+  meta: ResultMeta;
+  request: { sourceText: string; audience: string; duration: number };
+  outline: Outline | null;
+  storyboard: Storyboard | null;
+  videos: Record<string, string>;
+  presenterImage?: string | null;
+  script?: MasterScript | null;
+  fullScript?: FullScript | null;
+  fullVideo?: FullVideoManifest | null;
+};
+
+export type SceneScript = { sceneId: string; title: string; clipSeconds: number; spokenScript: string; visualPrompt: string };
+export type MasterScript = { overview: string; continuity: string; bible: string; scenes: SceneScript[]; generatedAt: string };
+export type FullScript = {
+  title: string;
+  totalSeconds: number;
+  overview: string;
+  presenter: string;
+  setting: string;
+  continuity: string;
+  bible: string;
+  spokenScript: string;
+  visualPrompt: string;
+  generatedAt: string;
+};
+export type FullVideoPartResult = { part: number; url: string; clipSeconds: number; speechMatch: number | null; transcript: string | null };
+export type FullVideoManifest = {
+  quality: 'draft' | 'final';
+  totalSeconds: number;
+  generatedAt: string;
+  parts: FullVideoPartResult[];
+  presenterImage: string | null;
+  joined?: boolean;
+  warning?: string | null;
+};
