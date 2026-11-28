@@ -8,7 +8,7 @@ import asyncio
 import json
 import re
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.storyboard import (
     AnimationInstruction,
@@ -70,15 +70,38 @@ ON-SCREEN CONTENT by template (fill only what the template needs, leave the rest
 - compare: headline; items with side "left" or "right" (2 to 3 per side; the first item of each side is that side's title).
 - recap: headline like "What we learned"; items = 4 to 5 takeaways (label <= 10 words).
 Also set: `explain` = ONE plain-language sentence (<= 30 words) that explains the idea shown, displayed under the headline; `example` = one real-life example (<= 24 words) shown as a callout; `takeaway` = a short memorable one-liner (<= 14 words) shown at the end. Any of these may be empty only if the template has no use for it.
-All ids unique within the scene (i1, i2, a1...). Never invent facts. Output nothing except the JSON object."""
+All ids unique within the scene (i1, i2, a1...). Never invent facts.
+
+JSON SHAPE (follow exactly): the top level has ONLY `narration`, `videoScript` and `lesson`. EVERYTHING that appears on screen (template, headline, subline, formula, explain, example, takeaway, items, actors, arrows) goes INSIDE the `lesson` object, never beside it. Output nothing except the JSON object."""
+
+
+_LESSON_FIELDS = ("template", "headline", "subline", "formula", "explain", "example", "takeaway", "items", "actors", "arrows")
 
 
 class SceneContent(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """One scene as written by the model.
+
+    Models sometimes put lesson fields (explain, example, takeaway, formula...) next to `narration` instead of inside
+    `lesson`. That slip is repaired here rather than failing the whole lesson; unknown extra keys are ignored.
+    """
+
+    model_config = ConfigDict(extra="ignore")
 
     narration: str = Field(max_length=800)
     videoScript: str = Field(default="", max_length=300)
     lesson: Lesson
+
+    @model_validator(mode="before")
+    @classmethod
+    def _gather_misplaced_lesson_fields(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("lesson"), dict):
+            lesson = dict(data["lesson"])
+            for key in _LESSON_FIELDS:
+                value = data.get(key)
+                if value not in (None, "", []) and lesson.get(key) in (None, "", []):
+                    lesson[key] = value
+            data = {**data, "lesson": lesson}
+        return data
 
 
 def duration_for_narration(narration: str) -> int:
@@ -119,7 +142,7 @@ class LessonGenerator:
         instruction: str = "",
     ) -> Scene:
         async with self._sem:
-            content = await self.llm.generate_structured(
+            content = await self._structured_with_retry(
                 instructions=_SCENE_INSTRUCTIONS,
                 input_text=json.dumps(
                     {
@@ -148,6 +171,15 @@ class LessonGenerator:
             )
         content.lesson.template = outline_scene.template
         return self.to_scene(outline, outline_scene, order, content)
+
+    async def _structured_with_retry(self, **kwargs):
+        """The model occasionally returns an invalid shape twice in a row; one more full try rescues almost all of those."""
+        from app.providers.openai_llm import OpenAIInvalidStructuredOutputError
+
+        try:
+            return await self.llm.generate_structured(**kwargs)
+        except OpenAIInvalidStructuredOutputError:
+            return await self.llm.generate_structured(**kwargs)
 
     @staticmethod
     def to_scene(outline: Outline, outline_scene: OutlineScene, order: int, content: SceneContent) -> Scene:

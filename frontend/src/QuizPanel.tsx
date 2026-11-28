@@ -65,7 +65,7 @@ export function QuizPanel({
             </select>
           </div>
           <div style={{ alignSelf: 'flex-end' }}>
-            <button className="btn btn-soft" style={{ height: 40 }} disabled={busy} onClick={create}>
+            <button className={`btn ${quiz ? 'btn-soft' : 'btn-solid'}`} style={{ height: 44 }} disabled={busy} onClick={create}>
               {busy ? <Loader2 className="spin" size={15} /> : <Sparkles size={15} />}
               {quiz ? 'Write a new quiz' : 'Generate quiz'}
             </button>

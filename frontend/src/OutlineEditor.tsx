@@ -20,17 +20,18 @@ type Props = {
   onRemove: (index: number) => void;
   onAdd: () => void;
   onCreate: () => void;
+  onBack?: () => void;
 };
 
-/** Step 1 result: review and edit the lesson plan before any scene is written. */
-export function OutlineEditor({ outline, duration, busy, onChange, onPatchScene, onMove, onRemove, onAdd, onCreate }: Props) {
+/** Step 2: review and edit the scene plan before any scene is written. */
+export function OutlineEditor({ outline, duration, busy, onChange, onPatchScene, onMove, onRemove, onAdd, onCreate, onBack }: Props) {
   return (
     <div className="outline">
       <div className="outline-hero">
-        <div className="eyebrow-dark">Step 1 · Lesson plan</div>
+        <div className="eyebrow-dark">Title</div>
         <input
           className="outline-title"
-          aria-label="Lesson title"
+          aria-label="Title"
           value={outline.title}
           onChange={(event) => onChange({ ...outline, title: event.target.value })}
         />
@@ -41,11 +42,9 @@ export function OutlineEditor({ outline, duration, busy, onChange, onPatchScene,
         </div>
       </div>
 
-      <section>
-        <div className="block-title">
-          <b>Story setup</b>
-          <small>How this audience is taught, and who teaches them</small>
-        </div>
+      <details className="x-fold">
+        <summary><span>Advanced: how it is taught<small>teaching level, presenter, setting</small></span></summary>
+        <div className="x-fold-body">
         <div className="setup-grid">
           <div className="setup-card">
             <label className="f-label" htmlFor="o-level">Teaching level</label>
@@ -59,11 +58,12 @@ export function OutlineEditor({ outline, duration, busy, onChange, onPatchScene,
           </div>
           <div className="setup-card">
             <label className="f-label" htmlFor="o-setting">Setting</label>
-            <p className="setup-help">The one place where the lesson is taught.</p>
+            <p className="setup-help">The one place where every scene is set.</p>
             <textarea id="o-setting" className="f-area" rows={5} value={outline.setting || ''} onChange={(event) => onChange({ ...outline, setting: event.target.value })} />
           </div>
         </div>
-      </section>
+              </div>
+      </details>
 
       <section>
         <div className="block-title">
@@ -118,12 +118,13 @@ export function OutlineEditor({ outline, duration, busy, onChange, onPatchScene,
       </section>
 
       <div className="outline-bar">
-        <p>Happy with the plan? Writing the scenes and voice-over takes a minute.</p>
+        <p>Happy with the plan? Writing every scene and its voice-over takes about a minute.</p>
         <div className="row">
+          {onBack && <button className="btn btn-ghost" onClick={onBack} disabled={busy}>Back</button>}
           <button className="btn btn-ghost" onClick={onAdd} disabled={outline.scenes.length >= 30}><Plus size={15} /> Add scene</button>
           <button className="btn btn-solid btn-lg" disabled={busy} onClick={onCreate}>
             {busy ? <Loader2 className="spin" size={16} /> : <Clapperboard size={16} />}
-            {busy ? 'Writing scenes…' : 'Create explainer video'}
+            {busy ? 'Writing your scenes…' : 'Create my scenes'}
           </button>
         </div>
       </div>

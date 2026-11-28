@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clapperboard, Film, FolderOpen, Trash2 } from 'lucide-react';
+import { Clapperboard, Film, FolderOpen, Search, Trash2 } from 'lucide-react';
 import { deleteResult, getAssetUrl, getResult, listResults } from './api';
 import { PartsPlayer } from './PartsPlayer';
 import type { LoadedResult, ResultMeta } from './types';
@@ -47,6 +47,8 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
   const [items, setItems] = useState<ResultMeta[] | null>(null);
   const [error, setError] = useState('');
   const [openVideos, setOpenVideos] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [onlyVideos, setOnlyVideos] = useState(false);
 
   function refresh() {
     listResults().then(setItems).catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not load the library.'));
@@ -63,15 +65,26 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
     }
   }
 
+  const shown = (items || []).filter((item) =>
+    (!onlyVideos || item.hasVideo) && `${item.title} ${item.audience}`.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
   return (
     <section className="library">
-      <div className="library-head">
-        <div>
-          <h2>Library</h2>
-          <p>Every lesson you have planned, saved as files in backend/results/.</p>
-        </div>
-        {items && items.length > 0 && <span className="pill">{items.length} saved</span>}
+      <div className="x-page-head">
+        <h1>My lessons</h1>
+        <p>Everything you have made is saved here. Open a lesson to keep editing, watch it, or take its quiz.</p>
       </div>
+      {items && items.length > 0 && (
+        <div className="library-tools">
+          <label className="library-search">
+            <Search size={16} />
+            <input type="search" placeholder="Search your lessons" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search lessons" />
+          </label>
+          <button className="x-chip" aria-pressed={onlyVideos} onClick={() => setOnlyVideos((value) => !value)}><Film size={14} /> With AI videos</button>
+          <span className="muted" style={{ fontSize: 13 }}>{shown.length} of {items.length}</span>
+        </div>
+      )}
       {error && <p className="note note-error" style={{ marginBottom: 14 }}>{error}</p>}
       {items && items.length === 0 && (
         <div className="library-empty">
@@ -80,8 +93,9 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
           <p>Plan and create an explainer video and it will show up here.</p>
         </div>
       )}
+      {items && items.length > 0 && shown.length === 0 && <p className="x-help" style={{ marginTop: 18 }}>No lessons match. Try a different search.</p>}
       <div className="library-grid">
-        {(items || []).map((item) => (
+        {shown.map((item) => (
           <article className="library-card" key={item.id}>
             <div>
               <h3 className="title">{item.title}</h3>

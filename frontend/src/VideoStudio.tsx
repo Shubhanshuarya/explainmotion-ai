@@ -27,8 +27,8 @@ export function VideoStudio({ board, active, loadedVideos, loadedPresenter, load
   return (
     <div className="f-group">
       <div className="seg" role="tablist" aria-label="Video mode">
-        <button role="tab" aria-selected={mode === 'single'} onClick={() => setMode('single')}><Video size={14} /> Single video</button>
-        <button role="tab" aria-selected={mode === 'scene'} onClick={() => setMode('scene')}><Layers size={14} /> Scene by scene</button>
+        <button role="tab" aria-selected={mode === 'single'} onClick={() => setMode('single')}><Video size={15} /> One video for the whole lesson</button>
+        <button role="tab" aria-selected={mode === 'scene'} onClick={() => setMode('scene')}><Layers size={15} /> A clip for each scene</button>
       </div>
 
       <div hidden={mode !== 'single'}>

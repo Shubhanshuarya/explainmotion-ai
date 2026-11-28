@@ -31,6 +31,9 @@ import {
 } from './api';
 import { ScenePreview } from './ScenePreview';
 import { ExplainerDownload } from './ExplainerDownload';
+import { Home } from './Home';
+import { LessonView, type Tab } from './LessonView';
+import { Stepper, TopBar, type View } from './TopBar';
 import { FlowStep } from './FlowStep';
 import { OutlineEditor } from './OutlineEditor';
 import { QuizPanel } from './QuizPanel';
@@ -92,10 +95,11 @@ function getScenePlaybackDuration(scene: Scene, speechEnabled: boolean, speechRa
 }
 
 export default function App() {
-  const [source, setSource] = useState(sample);
+  const [source, setSource] = useState("");
   const [board, setBoard] = useState<Storyboard | null>(null);
   const [outline, setOutline] = useState<Outline | null>(null);
-  const [view, setView] = useState<'studio' | 'library'>('studio');
+  const [view, setView] = useState<View>('studio');
+  const [tab, setTab] = useState<Tab>('watch');
   const [viewKey, setViewKey] = useState(0);
   const [loadedVideos, setLoadedVideos] = useState<Record<string, string>>({});
   const [loadedPresenter, setLoadedPresenter] = useState<string | null>(null);
@@ -105,7 +109,7 @@ export default function App() {
   const [loadedScript, setLoadedScript] = useState<FullScript | null>(null);
   const [loadedVideo, setLoadedVideo] = useState<FullVideoManifest | null>(null);
   const [selected, setSelected] = useState('');
-  const [audience, setAudience] = useState('Non-technical business stakeholders');
+  const [audience, setAudience] = useState('School students');
   const [duration, setDuration] = useState(90);
   const durationOk = Number.isInteger(duration) && duration >= 10 && duration <= 600;
   const [busy, setBusy] = useState(false);
@@ -369,6 +373,23 @@ export default function App() {
     }
   }
 
+  function startNew() {
+    setBoard(null);
+    setOutline(null);
+    setSource('');
+    setError('');
+    setTab('watch');
+    setViewKey((value) => value + 1);
+    setLoadedVideos({});
+    setLoadedPresenter(null);
+    setLoadedMaster(null);
+    setLoadedQuiz(null);
+    setLoadedSceneMerged(null);
+    setLoadedScript(null);
+    setLoadedVideo(null);
+    setView('studio');
+  }
+
   async function openResult(id: string) {
     setError('');
     try {
@@ -387,6 +408,7 @@ export default function App() {
       setOutline(result.storyboard ? null : result.outline);
       setBoard(result.storyboard);
       if (result.storyboard?.scenes[0]) setSelected(result.storyboard.scenes[0].id);
+      setTab('watch');
       setView('studio');
     } catch (cause) {
       setError((cause as Error).message);
@@ -439,6 +461,7 @@ export default function App() {
       setOutline(null);
       const firstScene = generated.scenes[0];
       if (firstScene) setSelected(firstScene.id);
+      setTab('watch');
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -726,164 +749,53 @@ export default function App() {
     ? Math.min(100, ((completedDuration + elapsed) / storyboardDuration) * 100)
     : 0;
 
-  return (
-    <div className="app">
-      <header>
-        <div className="brand">
-          <div className="logo"><Clapperboard size={21} /></div>
-          <div><b>ExplainMotion</b><small>AI STORY STUDIO</small></div>
-        </div>
-        <div className="top-right">
-          <nav className="top-nav">
-            <button className={view === 'studio' ? 'active' : ''} onClick={() => setView('studio')}>Studio</button>
-            <button className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}>Library</button>
-          </nav>
-          <span className="status-dot" /> Hackathon workspace
-          {board && (
-            <>
-              <button className="export" disabled={busy} onClick={() => downloadExport('mp4')}>
-                <Download size={15} /> Export MP4
-              </button>
-              <button className="export" disabled={busy} onClick={() => downloadExport('gif')}>
-                <Download size={15} /> Export GIF
-              </button>
-            </>
-          )}
-          <button className="export" onClick={() => board && navigator.clipboard.writeText(JSON.stringify(board, null, 2))}>
-            <Download size={15} /> Copy storyboard JSON
+
+  const editTab = board && (
+    <div className="x-edit">
+      <div className="x-edit-list" role="list" aria-label="Scenes">
+        {board.scenes.map((scene, index) => (
+          <button key={scene.id} role="listitem" className="x-scene-item" aria-current={active?.id === scene.id} onClick={() => selectScene(scene.id)}>
+            <span className="n">{index + 1}</span>
+            <span className="t"><b>{scene.title}</b><small>{scene.duration}s</small></span>
+            <span className="mv">
+              <span title="Move up" onClick={(event) => { event.stopPropagation(); moveScene(index, -1); }}><ChevronUp size={14} /></span>
+              <span title="Move down" onClick={(event) => { event.stopPropagation(); moveScene(index, 1); }}><ChevronDown size={14} /></span>
+            </span>
           </button>
-        </div>
-      </header>
+        ))}
+        <button className="btn btn-ghost" onClick={addScene}><Plus size={15} /> Add a scene</button>
+      </div>
 
-      <main>
-        {view === 'library' ? <Library onOpen={openResult} /> : (<>
-        <section className="hero">
-          <div>
-            <div className="eyebrow"><Sparkles size={14} /> FROM COMPLEXITY TO CLARITY</div>
-            <h1>Turn ideas into<br /><em>visual stories.</em></h1>
-            <p>Transform technical content into editable storyboards and animated explainers.</p>
+      {active && (
+        <div className="x-edit-card x-fields">
+          <div className="x-edit-top">
+            <h2>Scene {board.scenes.findIndex((scene) => scene.id === active.id) + 1}</h2>
+            <button className="btn btn-ghost btn-sm btn-danger" onClick={removeScene}><Trash2 size={14} /> Delete scene</button>
           </div>
-          <div className="hero-art">
-            <div className="orbit o1" /><div className="orbit o2" />
-            <div className="hero-icon"><WandSparkles size={38} /></div>
-            <span className="float f1">TEXT</span><span className="float f2">MOTION</span><span className="float f3">IDEAS</span>
+
+          <div className="x-section">
+            <h3>What the narrator says</h3>
+            <div>
+              <label>Scene title</label>
+              <input value={active.title} onChange={(event) => patchScene({ title: event.target.value })} />
+              <label>Narration</label>
+              <textarea className="narration" rows={6} value={active.narration} onChange={(event) => patchScene({ narration: event.target.value })} />
+            </div>
           </div>
-        </section>
 
-        <section className="workspace">
-          <aside className="input-panel">
-            <div className="panel-head">
-              <span className="step">01</span>
-              <div><h2>Source material</h2><p>What should we explain?</p></div>
+          {active.lesson && (
+            <div className="x-section">
+              <h3>What appears on screen <small>the words, steps and examples shown in the video</small></h3>
+              <div><LessonEditor lesson={active.lesson} onChange={(lesson) => patchScene({ lesson })} /></div>
             </div>
-            <label>CONTENT</label>
-            <textarea value={source} onChange={(event) => setSource(event.target.value)} placeholder="Paste your technical explanation here..." />
-            <div className="field">
-              <label>TARGET AUDIENCE</label>
-              <input value={audience} onChange={(event) => setAudience(event.target.value)} />
-            </div>
-            <div className="field">
-              <label htmlFor="video-length">VIDEO LENGTH (IN SECONDS)</label>
-              <div className="seconds-input">
-                <input
-                  id="video-length"
-                  type="number"
-                  inputMode="numeric"
-                  min={10}
-                  max={600}
-                  step={1}
-                  value={Number.isFinite(duration) && duration > 0 ? duration : ''}
-                  onChange={(event) => setDuration(Math.floor(Number(event.target.value)) || 0)}
-                  aria-describedby="video-length-help"
-                />
-                <span>seconds</span>
-              </div>
-              <p id="video-length-help" className={`seconds-help${durationOk ? '' : ' bad'}`}>
-                {durationOk
-                  ? <>Type seconds only: <b>60</b> = 1 minute, <b>120</b> = 2 minutes.</>
-                  : 'Enter a length between 10 and 600 seconds.'}
-              </p>
-            </div>
-            <button className="primary full" disabled={busy || source.trim().length < 20 || !durationOk} onClick={plan}>
-              <WandSparkles size={17} />{busy && !outline ? 'Planning scenes...' : 'Plan scenes'}
-            </button>
-            <p className="hint">Step 1: AI plans the lesson as scenes. Review them, then create the video.</p>
-            {error && <div className="error">{error}</div>}
-          </aside>
+          )}
 
-          <section className="editor">
-            <div className="panel-head editor-head">
-              <span className="step">02</span>
+          {!active.lesson && (
+            <div className="x-section">
+              <h3>What appears on screen</h3>
               <div>
-                <h2>Storyboard editor</h2>
-                <p>{board ? `${board.scenes.length} scenes · ${board.totalDuration}s planned` : outline ? `${outline.scenes.length} planned scenes · review, then create` : 'Your generated scenes will appear here'}</p>
-              </div>
-              {board && <button className="icon-button" onClick={addScene} title="Add scene"><Plus size={18} /></button>}
-            </div>
-
-            {!board && outline ? (
-              <OutlineEditor
-                outline={outline}
-                duration={duration}
-                busy={busy}
-                onChange={setOutline}
-                onPatchScene={patchOutlineScene}
-                onMove={moveOutlineScene}
-                onRemove={removeOutlineScene}
-                onAdd={addOutlineScene}
-                onCreate={createFromOutline}
-              />
-            ) : !board ? (
-              <div className="empty">
-                <div className="empty-icon"><Clapperboard size={30} /></div>
-                <h3>Your story starts here</h3>
-                <p>Describe what to teach on the left, then plan the scenes.</p>
-                <div className="empty-steps"><span>01 Understand</span><span>02 Structure</span><span>03 Animate</span></div>
-              </div>
-            ) : (
-              <>
-                <div className="scene-layout">
-                  <div className="scene-list">
-                    {board.scenes.map((scene, index) => (
-                      <button
-                        key={scene.id}
-                        className={`scene-item ${active?.id === scene.id ? 'selected' : ''}`}
-                        onClick={() => selectScene(scene.id)}
-                      >
-                        <span className="scene-num">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="scene-name"><b>{scene.title}</b><small>{scene.duration}s · {scene.lesson?.template ?? scene.visualType}</small></span>
-                        <span className="reorder">
-                          <span onClick={(event) => { event.stopPropagation(); moveScene(index, -1); }}><ChevronUp size={13} /></span>
-                          <span onClick={(event) => { event.stopPropagation(); moveScene(index, 1); }}><ChevronDown size={13} /></span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {active && (
-                    <div className="scene-detail">
-                      <div className="detail-top">
-                        <span>SCENE {String(active.order).padStart(2, '0')}</span>
-                        <button className="delete" onClick={removeScene} title="Delete scene"><Trash2 size={15} /></button>
-                      </div>
-                      <label>SCENE TITLE</label>
-                      <input value={active.title} onChange={(event) => patchScene({ title: event.target.value })} />
-                      <label>NARRATION</label>
-                      <textarea className="narration" value={active.narration} onChange={(event) => patchScene({ narration: event.target.value })} />
-                      {active.lesson && (
-                        <>
-                          <label>SHORT SCRIPT FOR THE AI VIDEO (ABOUT 30 WORDS, ONE 15 s CLIP)</label>
-                          <textarea
-                            className="visual-input"
-                            value={active.videoScript ?? ''}
-                            placeholder="Leave empty to use the first sentences of the narration."
-                            onChange={(event) => patchScene({ videoScript: event.target.value || null })}
-                          />
-                        </>
-                      )}
-                      <label>VISUAL DESCRIPTION</label>
-                      <textarea className="visual-input" value={active.visualPrompt} onChange={(event) => patchScene({ visualPrompt: event.target.value })} />
-                      {active.lesson && <LessonEditor lesson={active.lesson} onChange={(lesson) => patchScene({ lesson })} />}
+                <label>Visual description</label>
+                <textarea className="visual-input" value={active.visualPrompt} onChange={(event) => patchScene({ visualPrompt: event.target.value })} />
                       {!active.lesson && (
                         <>
                       <label>EDITABLE ELEMENT LABELS</label>
@@ -938,10 +850,30 @@ export default function App() {
                       </div>
                         </>
                       )}
+              </div>
+            </div>
+          )}
+
+          <details className="x-fold">
+            <summary><span>More options<small>length, AI video script</small></span></summary>
+            <div className="x-fold-body">
                       <div className="duration-row">
-                        <label>DURATION (SECONDS)</label>
+                        <label>Scene length (seconds)</label>
                         <input type="number" min={2} max={60} value={active.duration} onChange={(event) => patchScene({ duration: Number(event.target.value) })} />
                       </div>
+              {active.lesson && (
+                <>
+                  <label>Short script for the AI video <small>about 30 words, one 15-second clip</small></label>
+                  <textarea
+                    className="visual-input"
+                    value={active.videoScript ?? ''}
+                    placeholder="Leave empty to use the first sentences of the narration."
+                    onChange={(event) => patchScene({ videoScript: event.target.value || null })}
+                  />
+                  <label>What this scene is about</label>
+                  <textarea className="visual-input" value={active.visualPrompt} onChange={(event) => patchScene({ visualPrompt: event.target.value })} />
+                </>
+              )}
                       {!active.lesson && (
                       <div className="motion-editor">
                         <label>CAMERA MOVEMENT</label>
@@ -1124,6 +1056,12 @@ export default function App() {
                         ))}
                       </div>
                       )}
+            </div>
+          </details>
+
+          <details className="x-fold">
+            <summary><span>Rewrite this scene with AI<small>if you want a different version</small></span></summary>
+            <div className="x-fold-body">
                       <div className="regen">
                         <div className="regen-title"><RefreshCw size={14} /> REGENERATE THIS SCENE</div>
                         <select value={mode} onChange={(event) => setMode(event.target.value)}>
@@ -1144,61 +1082,93 @@ export default function App() {
                           <Sparkles size={15} />{busy ? 'Generating...' : 'Generate / refresh illustration'}
                         </button>
                       </div>
-                    </div>
-                  )}
-                </div>
+            </div>
+          </details>
+        </div>
+      )}
+    </div>
+  );
 
-                <div className="studio">
-                  <FlowStep
-                    n="03"
-                    title="AI video"
-                    subtitle="Turn the lesson into a real animated video with Gemini. It only runs when you click and confirm."
-                    actions={<span className="pill pill-warm">paid · on request</span>}
-                  >
-                    <VideoStudio
-                      key={`studio-${viewKey}`}
-                      board={board}
-                      active={active}
-                      loadedVideos={loadedVideos}
-                      loadedPresenter={loadedPresenter}
-                      loadedMaster={loadedMaster}
-                      loadedScript={loadedScript}
-                      loadedVideo={loadedVideo}
-                      loadedSceneMerged={loadedSceneMerged}
-                      seconds={duration}
-                      onSecondsChange={setDuration}
-                      onResultId={adoptResultId}
-                    />
-                  </FlowStep>
-                  <FlowStep
-                    n="04"
-                    title="Explainer video"
-                    subtitle="Your lesson, scene by scene, with a voice that explains each idea. Free and instant, nothing is sent to Gemini."
-                    actions={<span className="pill">plays with voice-over</span>}
-                  >
-                    <ScenePreview board={board} activeId={active?.id || ''} onActiveChange={selectScene} />
-                    <ExplainerDownload board={board} />
-                  </FlowStep>
-                  <FlowStep
-                    n="05"
-                    title="Quiz"
-                    subtitle="Check what was learned with a few simple questions about this lesson."
-                    actions={<span className="pill">5 to 10 questions</span>}
-                    last
-                  >
-                    <QuizPanel key={`quiz-${viewKey}`} board={board} initialQuiz={loadedQuiz} onResultId={adoptResultId} />
-                  </FlowStep>
-                </div>
-              </>
-            )}
-          </section>
-        </section>
-        </>)}
+  const studioBody = view === 'library'
+    ? <Library onOpen={openResult} />
+    : board
+      ? (
+        <LessonView
+          board={board}
+          tab={tab}
+          onTab={setTab}
+          active={active}
+          onSelectScene={selectScene}
+          onNew={startNew}
+          onExportGif={() => downloadExport('gif')}
+          onCopyJson={() => navigator.clipboard.writeText(JSON.stringify(board, null, 2))}
+          watch={<ScenePreview board={board} activeId={active?.id || ''} onActiveChange={selectScene} />}
+          download={<ExplainerDownload board={board} />}
+          edit={editTab}
+          quiz={<QuizPanel key={`quiz-${viewKey}`} board={board} initialQuiz={loadedQuiz} onResultId={adoptResultId} />}
+          video={(
+            <VideoStudio
+              key={`studio-${viewKey}`}
+              board={board}
+              active={active}
+              loadedVideos={loadedVideos}
+              loadedPresenter={loadedPresenter}
+              loadedMaster={loadedMaster}
+              loadedScript={loadedScript}
+              loadedVideo={loadedVideo}
+              loadedSceneMerged={loadedSceneMerged}
+              seconds={duration}
+              onSecondsChange={setDuration}
+              onResultId={adoptResultId}
+            />
+          )}
+        />
+      )
+      : outline
+        ? (
+          <div className="x-plan">
+            <Stepper current={1} />
+            <div className="x-page-head" style={{ margin: '0 0 18px' }}>
+              <h1>Review your scene plan</h1>
+              <p>We split your topic into short scenes. Rename, reorder or remove them, then create the scenes. Nothing is written until you click create.</p>
+            </div>
+            <OutlineEditor
+              outline={outline}
+              duration={duration}
+              busy={busy}
+              onChange={setOutline}
+              onPatchScene={patchOutlineScene}
+              onMove={moveOutlineScene}
+              onRemove={removeOutlineScene}
+              onAdd={addOutlineScene}
+              onCreate={createFromOutline}
+              onBack={() => setOutline(null)}
+            />
+            {error && <div className="x-error" role="alert">{error}</div>}
+          </div>
+        )
+        : (
+          <Home
+            source={source}
+            onSource={setSource}
+            audience={audience}
+            onAudience={setAudience}
+            duration={duration}
+            onDuration={setDuration}
+            durationOk={durationOk}
+            busy={busy}
+            error={error}
+            onPlan={plan}
+            onOpen={openResult}
+            onSeeAll={() => setView('library')}
+          />
+        );
 
-        <footer>
-          <span>EXPLAINMOTION AI</span><span>Make every idea easier to understand.</span><span>HACKATHON EDITION · 0.1</span>
-        </footer>
-      </main>
+  return (
+    <div className="x-app">
+      <TopBar view={view} onView={setView} onNew={startNew} />
+      <main className="x-main">{studioBody}</main>
+      <footer className="x-foot">ExplainMotion · turn any topic into a short video lesson</footer>
     </div>
   );
 }

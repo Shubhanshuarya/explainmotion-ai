@@ -151,7 +151,7 @@ export function FullVideoPanel({
             </div>
           </div>
           <div style={{ alignSelf: 'flex-end' }}>
-            <button className="btn btn-soft" style={{ height: 40 }} disabled={writing || !lengthOk} onClick={writeScript}>
+            <button className={`btn ${script ? 'btn-soft' : 'btn-solid'}`} style={{ height: 44 }} disabled={writing || !lengthOk} onClick={writeScript}>
               {writing ? <Loader2 className="spin" size={15} /> : <FileText size={15} />}
               {script ? 'Rewrite the script' : 'Generate the video script'}
             </button>

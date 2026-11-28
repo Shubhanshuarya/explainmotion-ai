@@ -113,7 +113,7 @@ async def generate_storyboard(request: GenerateRequest):
         logger.warning("Storyboard generation failed; error_type=%s", type(exc).__name__)
         raise HTTPException(
             status_code=502,
-            detail="The AI provider could not generate a valid storyboard.",
+            detail="The AI could not write valid scenes this time. Please click Create my scenes again.",
         ) from exc
 
 

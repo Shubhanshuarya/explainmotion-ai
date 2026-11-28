@@ -24,6 +24,13 @@ const RATES = [
   { label: 'Fast', value: 1.15 },
 ];
 
+/** Frames to skip at the start of a scene so a paused preview shows its content, not the fade-in. */
+function previewOffset(board: Storyboard, index: number) {
+  const scene = board.scenes[index];
+  const frames = Math.max(1, Math.ceil(Math.max(scene?.duration ?? 0, scene?.narrationAudio?.audioDuration ?? 0) * REMOTION_FPS));
+  return Math.max(0, Math.min(Math.round(REMOTION_FPS * 2.2), frames - 2));
+}
+
 export function ScenePreview({ board, activeId, onActiveChange }: Props) {
   const player = useRef<PlayerRef>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -119,7 +126,8 @@ export function ScenePreview({ board, activeId, onActiveChange }: Props) {
     const index = board.scenes.findIndex((scene) => scene.id === activeId);
     if (!current || index < 0) return;
     const scene = sceneAt(current.getCurrentFrame());
-    if (scene.id !== activeId) current.seekTo(starts[index]);
+    // land a moment into the scene (not on its blank fade-in frame) so the preview always shows something
+    if (scene.id !== activeId) current.seekTo(starts[index] + previewOffset(board, index));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
 
@@ -136,14 +144,14 @@ export function ScenePreview({ board, activeId, onActiveChange }: Props) {
     <div className="lesson-preview">
       <div className="scene-nav">
         <button className="btn btn-ghost btn-sm" disabled={index <= 0} onClick={() => jump(-1)}>
-          <ChevronLeft size={15} /> Previous scene
+          <ChevronLeft size={15} /> <span>Previous scene</span>
         </button>
         <span className="scene-nav-label">
           <b>Scene {index + 1} of {board.scenes.length}</b>
           <small>{current?.title}</small>
         </span>
         <button className="btn btn-ghost btn-sm" disabled={index >= board.scenes.length - 1} onClick={() => jump(1)}>
-          Next scene <ChevronRight size={15} />
+          <span>Next scene</span> <ChevronRight size={15} />
         </button>
       </div>
       <div className="remotion-frame">
@@ -156,6 +164,7 @@ export function ScenePreview({ board, activeId, onActiveChange }: Props) {
         compositionWidth={REMOTION_WIDTH}
         compositionHeight={REMOTION_HEIGHT}
         fps={REMOTION_FPS}
+        initialFrame={previewOffset(board, 0)}
         controls
         clickToPlay
         style={{ width: '100%', aspectRatio: '16 / 9' }}
@@ -164,7 +173,7 @@ export function ScenePreview({ board, activeId, onActiveChange }: Props) {
       <div className="lesson-voice">
         <button
           type="button"
-          className="voice-toggle"
+          className="btn btn-ghost btn-sm"
           aria-pressed={!muted}
           onClick={() => {
             setMuted((value) => !value);
@@ -175,7 +184,7 @@ export function ScenePreview({ board, activeId, onActiveChange }: Props) {
           <span>{muted ? 'Voice off' : 'Voice on'}</span>
         </button>
         {board.scenes.every((scene) => scene.narrationAudio?.generationStatus === 'ready') ? (
-          <span className="hint">Voice-over: GPT voice, generated from the narration. Use the player volume to adjust.</span>
+          <span className="hint">A recorded voice reads each scene. Use the player's volume to change it.</span>
         ) : supported ? (
           <>
             <select aria-label="Narration voice" value={voiceURI} onChange={(event) => setVoiceURI(event.target.value)}>

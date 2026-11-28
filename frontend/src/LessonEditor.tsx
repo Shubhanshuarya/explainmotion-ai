@@ -5,26 +5,26 @@ type Props = { lesson: Lesson; onChange: (lesson: Lesson) => void };
 /** Edits the real teaching content of a scene; the preview re-renders instantly. */
 export function LessonEditor({ lesson, onChange }: Props) {
   const set = (patch: Partial<Lesson>) => onChange({ ...lesson, ...patch });
-  const labelFor = lesson.template === 'equation' ? 'Terms (symbol · meaning)' : lesson.template === 'compare' ? 'Comparison points' : 'Steps / points';
+  const labelFor = lesson.template === 'equation' ? 'Terms (symbol and meaning)' : lesson.template === 'compare' ? 'Comparison points' : 'Steps / points';
   return (
     <>
-      <label>ON-SCREEN HEADLINE</label>
+      <label>On-screen headline</label>
       <input value={lesson.headline} onChange={(event) => set({ headline: event.target.value })} />
       {(lesson.template === 'hook' || lesson.subline) && (
         <>
-          <label>SUPPORTING LINE</label>
+          <label>Supporting line</label>
           <input value={lesson.subline} onChange={(event) => set({ subline: event.target.value })} />
         </>
       )}
       {(lesson.template === 'equation' || lesson.formula) && (
         <>
-          <label>FORMULA</label>
+          <label>Formula</label>
           <input value={lesson.formula || ''} onChange={(event) => set({ formula: event.target.value })} />
         </>
       )}
       {lesson.items.length > 0 && (
         <>
-          <label>{labelFor.toUpperCase()}</label>
+          <label>{labelFor}</label>
           <div className="scene-label-list">
             {lesson.items.map((item) => (
               <div key={item.id} className="lesson-row">
@@ -52,7 +52,7 @@ export function LessonEditor({ lesson, onChange }: Props) {
       )}
       {lesson.actors.length > 0 && (
         <>
-          <label>ANIMATED OBJECTS</label>
+          <label>Animated objects</label>
           <div className="scene-label-list">
             {lesson.actors.map((actor) => (
               <div key={actor.id} className="lesson-row">
@@ -81,11 +81,11 @@ export function LessonEditor({ lesson, onChange }: Props) {
           </div>
         </>
       )}
-      <label>EXPLANATION UNDER THE HEADLINE</label>
+      <label>Explanation under the headline</label>
       <input value={lesson.explain || ''} onChange={(event) => set({ explain: event.target.value })} />
-      <label>REAL-LIFE EXAMPLE</label>
+      <label>Real-life example</label>
       <input value={lesson.example || ''} onChange={(event) => set({ example: event.target.value })} />
-      <label>KEY TAKEAWAY</label>
+      <label>Key takeaway</label>
       <input value={lesson.takeaway} onChange={(event) => set({ takeaway: event.target.value })} />
     </>
   );

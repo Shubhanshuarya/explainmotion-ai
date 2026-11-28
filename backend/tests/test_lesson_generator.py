@@ -81,3 +81,45 @@ def test_api_outline_generate_and_library(tmp_path, monkeypatch):
     assert client.get(f"/api/results/{board['resultId']}").json()["storyboard"]["title"] == "Edited"
     assert client.delete(f"/api/results/{board['resultId']}").json() == {"deleted": True}
     assert client.get("/api/results").json() == []
+
+
+def test_lesson_fields_put_beside_the_lesson_are_repaired_not_rejected():
+    """Seen with the real model: explain/example/takeaway/formula at the top level instead of inside `lesson`."""
+    from app.services.lesson_generator import SceneContent
+
+    raw = {
+        "narration": "A push makes the ball roll.",
+        "videoScript": "A push makes the ball roll.",
+        "lesson": {"template": "stage", "headline": "Watch the ball"},
+        "explain": "More push means more speed.",
+        "example": "Kicking a football harder.",
+        "takeaway": "Force changes motion.",
+        "formula": None,
+        "somethingNew": "ignored, not an error",
+    }
+    content = SceneContent.model_validate(raw)
+    assert content.lesson.explain == "More push means more speed." and content.lesson.example and content.lesson.takeaway
+    assert content.lesson.formula is None
+    # values already inside `lesson` win over stray top-level copies
+    raw["lesson"]["explain"] = "Inside wins."
+    assert SceneContent.model_validate(raw).lesson.explain == "Inside wins."
+
+
+def test_a_scene_that_fails_twice_gets_one_more_full_try():
+    from app.providers.openai_llm import OpenAIInvalidStructuredOutputError
+
+    class Flaky(FakeLLM):
+        def __init__(self):
+            super().__init__()
+            self.failures = 1
+
+        async def generate_structured(self, *, instructions, input_text, output_model):
+            if output_model.__name__ == "SceneContent" and self.failures:
+                self.failures -= 1
+                raise OpenAIInvalidStructuredOutputError("bad shape")
+            return await super().generate_structured(instructions=instructions, input_text=input_text, output_model=output_model)
+
+    provider = LessonStoryboardGenerator(Flaky())
+    outline = asyncio.run(provider.generate_outline("Newton", "Child", 45))
+    board = asyncio.run(provider.generate("Explain Newton's laws", "Child", 45, outline=outline))
+    assert len(board.scenes) == 3  # the one failure did not sink the whole lesson

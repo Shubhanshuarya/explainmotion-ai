@@ -75,7 +75,7 @@ export function ScriptPanel({ board, initialScript = null }: { board: Storyboard
         <span>One master prompt for the whole video plus a detailed prompt for each scene. Review and edit it before you pay for any video.</span>
       </p>
       <div className="row">
-        <button className="btn btn-soft" disabled={busy || !id} onClick={create}>
+        <button className={`btn ${script ? 'btn-soft' : 'btn-solid'}`} disabled={busy || !id} onClick={create}>
           {busy ? <Loader2 className="spin" size={15} /> : <FileText size={15} />}
           {script ? 'Regenerate script' : 'Generate scene-wise script'}
         </button>
