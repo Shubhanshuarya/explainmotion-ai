@@ -76,6 +76,10 @@ const assetsServer = createServer((request, response) => {
   }
   const contentType = assetPath.endsWith('.png')
     ? 'image/png'
+    : /\.(?:jpe?g)$/i.test(assetPath)
+      ? 'image/jpeg'
+      : assetPath.endsWith('.webp')
+        ? 'image/webp'
     : assetPath.endsWith('.svg')
       ? 'image/svg+xml'
       : assetPath.endsWith('.wav')

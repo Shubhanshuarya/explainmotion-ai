@@ -134,6 +134,15 @@ class ExportRenderer:
         render_assets: dict[str, str],
     ) -> None:
         for scene in storyboard.scenes:
+            if scene.videoAssetUrl:
+                filename = PurePosixPath(urlparse(scene.videoAssetUrl).path).name
+                if re.fullmatch(r"omni_[0-9a-f]{32}\.mp4", filename):
+                    self._copy_if_present(
+                        settings.visual_asset_dir / filename,
+                        destination / filename,
+                        f"video:{scene.id}",
+                        render_assets,
+                    )
             if scene.visualAsset:
                 asset_id = self._safe_asset_id(scene.visualAsset.assetId)
                 self._copy_if_present(
@@ -153,6 +162,19 @@ class ExportRenderer:
                     settings.visual_asset_dir / filename,
                     destination / filename,
                     f"layer:{scene.id}:{layer.id}",
+                    render_assets,
+                )
+
+            for element in scene.elements:
+                if not element.assetUrl:
+                    continue
+                filename = PurePosixPath(urlparse(element.assetUrl).path).name
+                if not re.fullmatch(r"element_[0-9a-f]{32}\.(?:png|jpg|webp)", filename):
+                    continue
+                self._copy_if_present(
+                    settings.visual_asset_dir / filename,
+                    destination / filename,
+                    f"element:{scene.id}:{element.id}",
                     render_assets,
                 )
 

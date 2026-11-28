@@ -88,6 +88,10 @@ class NarrationAudioGenerator:
                     audio_path,
                 )
                 if cached:
+                    scene.subtitles = self._subtitle_segments(
+                        scene.narration,
+                        cached.audioDuration,
+                    )
                     return cached
             try:
                 async with self._semaphore:
@@ -228,6 +232,15 @@ class NarrationAudioGenerator:
                 scene.id,
             )
             return None
+        try:
+            actual_duration = NarrationAudioGenerator._duration_seconds(audio_path.read_bytes())
+        except (OSError, ValueError, wave.Error, EOFError, ZeroDivisionError) as exc:
+            logger.warning(
+                "Cached narration audio is invalid; error_type=%s scene_id=%s",
+                type(exc).__name__,
+                scene.id,
+            )
+            return None
         if (
             metadata.sceneId != scene.id
             or metadata.narrationText != scene.narration
@@ -235,7 +248,7 @@ class NarrationAudioGenerator:
             or metadata.generationStatus != "ready"
         ):
             return None
-        return metadata
+        return metadata.model_copy(update={"audioDuration": actual_duration})
 
     @classmethod
     def _store(

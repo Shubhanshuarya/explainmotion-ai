@@ -149,6 +149,7 @@ export type SceneElement = {
   animations: AnimationInstruction[];
   animationSpec?: AnimationSpec[];
   pathData?: string | null;
+  assetUrl?: string | null;
 };
 export type SceneAnnotation = {
   id: string;
@@ -200,6 +201,7 @@ export type Scene = {
   connections: SceneConnection[];
   annotations: SceneAnnotation[];
   visualAsset: VisualAsset | null;
+  videoAssetUrl?: string | null;
   imageGenerationStatus: VisualAssetStatus;
   imageGenerationError: string | null;
   narrationAudio: NarrationAudio | null;

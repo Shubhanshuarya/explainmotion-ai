@@ -1,6 +1,11 @@
+import hashlib
 import logging
+import os
+import re
+import tempfile
 
-from fastapi import APIRouter, HTTPException, Response
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 from app.core.config import settings
@@ -39,6 +44,15 @@ class ExportRequest(BaseModel):
     storyboard: Storyboard
     format: Literal["mp4", "gif"] = "mp4"
 
+
+class ElementAssetUploadResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assetId: str
+    url: str
+    contentType: Literal["image/png", "image/jpeg", "image/webp"]
+
+
 @router.post("/storyboards/generate", response_model=Storyboard)
 async def generate_storyboard(request: GenerateRequest):
     logger.info("Storyboard generation requested; provider=%s", settings.ai_provider)
@@ -53,28 +67,28 @@ async def generate_storyboard(request: GenerateRequest):
         logger.warning("Storyboard generation blocked by OpenAI quota limits")
         raise HTTPException(
             status_code=402,
-            detail="OpenAI API quota is exhausted. Check the project's billing and usage limits.",
+            detail="The AI provider quota is exhausted. Check the provider project's billing and usage limits.",
         ) from exc
     except OpenAIRateLimitError as exc:
         raise HTTPException(
             status_code=429,
-            detail="The OpenAI provider is temporarily rate limited.",
+            detail="The AI provider is temporarily rate limited.",
             headers={"Retry-After": exc.retry_after} if exc.retry_after else None,
         ) from exc
     except OpenAIConfigurationError as exc:
         raise HTTPException(
             status_code=503,
-            detail="The OpenAI provider is not configured.",
+            detail="The selected AI provider is not configured. Check its API key setting.",
         ) from exc
     except OpenAIAuthenticationError as exc:
         raise HTTPException(
             status_code=401,
-            detail="The OpenAI API key was rejected. Rotate or replace the configured key.",
+            detail="The configured AI provider API key was rejected.",
         ) from exc
     except OpenAIServiceError as exc:
         raise HTTPException(
             status_code=503,
-            detail="OpenAI is temporarily unavailable. Retry in a few seconds.",
+            detail="The AI provider is temporarily unavailable. Retry in a few seconds.",
         ) from exc
     except OpenAIProviderError as exc:
         logger.warning("Storyboard generation failed; error_type=%s", type(exc).__name__)
@@ -92,6 +106,63 @@ async def validate_storyboard(request: Storyboard):
 @router.post("/storyboards/timeline")
 async def storyboard_timeline(request: Storyboard):
     return build_master_timeline(request)
+
+
+@router.post("/assets/elements", response_model=ElementAssetUploadResponse)
+async def upload_element_asset(request: Request):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    image_formats = {
+        "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg": (".jpg", b"\xff\xd8\xff"),
+        "image/webp": (".webp", None),
+    }
+    image_format = image_formats.get(content_type)
+    if image_format is None:
+        raise HTTPException(status_code=415, detail="Upload a PNG, JPEG, or WebP image.")
+
+    body = bytearray()
+    max_bytes = 5 * 1024 * 1024
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > max_bytes:
+            raise HTTPException(status_code=413, detail="Image uploads are limited to 5 MB.")
+
+    data = bytes(body)
+    extension, signature = image_format
+    valid_image = (
+        data.startswith(signature)
+        if signature is not None
+        else len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    )
+    if not valid_image:
+        raise HTTPException(status_code=415, detail="The uploaded file does not match its image type.")
+
+    digest = hashlib.sha256(data).hexdigest()[:32]
+    asset_id = f"element_{digest}"
+    filename = f"{asset_id}{extension}"
+    asset_path = settings.visual_asset_dir / filename
+    settings.visual_asset_dir.mkdir(parents=True, exist_ok=True)
+    if not asset_path.exists():
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=settings.visual_asset_dir,
+                prefix=f"{asset_id}_",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(data)
+            os.replace(temporary_path, asset_path)
+        finally:
+            if temporary_path and temporary_path.exists():
+                temporary_path.unlink()
+
+    return ElementAssetUploadResponse(
+        assetId=asset_id,
+        url=f"/assets/{filename}",
+        contentType=content_type,
+    )
 
 
 @router.post("/exports/render")

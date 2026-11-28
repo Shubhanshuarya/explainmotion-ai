@@ -4,7 +4,7 @@ from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from app.providers.openai_llm import OpenAIInvalidStructuredOutputError
+from app.providers.openai_llm import OpenAIProviderError
 from app.schemas.motion_planner import (
     FPS,
     MotionPlan,
@@ -75,7 +75,7 @@ class MotionPlanner:
                 plan = MotionPlan.model_validate(output)
                 self._validate_against_input(plan, planner_input)
             except (
-                OpenAIInvalidStructuredOutputError,
+                OpenAIProviderError,
                 ValidationError,
                 MotionPlanValidationError,
             ) as exc:

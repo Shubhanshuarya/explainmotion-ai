@@ -5,7 +5,7 @@ from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
-    ai_provider: Literal["demo", "openai", "openai_compatible"] = "demo"
+    ai_provider: Literal["demo", "openai", "openai_compatible", "gemini"] = "demo"
     llm_api_key: str = Field(
         default="",
         validation_alias=AliasChoices("OPENAI_API_KEY", "LLM_API_KEY"),
@@ -18,6 +18,13 @@ class Settings(BaseSettings):
         default="gpt-4o-mini",
         validation_alias=AliasChoices("OPENAI_MODEL", "LLM_MODEL"),
     )
+    gemini_api_key: str = Field(default="", validation_alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-3.8-flash", validation_alias="GEMINI_MODEL")
+    gemini_motion_model: str = Field(default="gemini-3.5-flash-lite", validation_alias="GEMINI_MOTION_MODEL")
+    gemini_video_model: str = Field(default="gemini-omni-1.2-flash", validation_alias="GEMINI_VIDEO_MODEL")
+    gemini_thinking_level: Literal["low", "medium", "high"] = Field(default="low", validation_alias="GEMINI_THINKING_LEVEL")
+    gemini_motion_thinking_level: Literal["minimal", "low", "medium", "high"] = Field(default="minimal", validation_alias="GEMINI_MOTION_THINKING_LEVEL")
+    gemini_timeout_seconds: float = Field(default=180, ge=1, le=600, validation_alias="GEMINI_TIMEOUT_SECONDS")
     openai_timeout_seconds: float = Field(
         default=60, ge=1, le=300, validation_alias="OPENAI_TIMEOUT_SECONDS"
     )
@@ -25,7 +32,7 @@ class Settings(BaseSettings):
         default=2, ge=0, le=5, validation_alias="OPENAI_MAX_RETRIES"
     )
     openai_image_model: str = Field(
-        default="gpt-image-1.5",
+        default="gpt-image-2.6-sunburst",
         validation_alias="OPENAI_IMAGE_MODEL",
     )
     openai_image_quality: Literal["low", "medium", "high", "auto"] = Field(

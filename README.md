@@ -52,7 +52,7 @@ cp .env.example .env
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
-The backend reads `backend/.env` from its current working directory. The checked-in `.env.example` uses demo mode, so no API key is needed to get started.
+The backend reads `backend/.env` from its current working directory. Set `GEMINI_API_KEY` in the copied `.env` to use Gemini; choose `AI_PROVIDER=demo` for the no-key local mode.
 
 ### Frontend
 
@@ -72,13 +72,19 @@ Edit `backend/.env`:
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `AI_PROVIDER` | `demo`, `openai`, or `openai_compatible` | `demo` |
+| `AI_PROVIDER` | `demo`, `openai`, `openai_compatible`, or `gemini` | `demo` |
 | `OPENAI_API_KEY` | Backend-only OpenAI API key | Empty |
 | `OPENAI_BASE_URL` | OpenAI API base URL | `https://api.openai.com/v1` |
 | `OPENAI_MODEL` | Model name sent to the Responses API | `gpt-4o-mini` |
+| `GEMINI_API_KEY` | Backend-only Gemini API key; required when `AI_PROVIDER=gemini` | Empty |
+| `GEMINI_MODEL` | Gemini model for structured storyboard generation | `gemini-3.8-flash` |
+| `GEMINI_MOTION_MODEL` | Lower-cost Gemini model for per-scene motion planning | `gemini-3.5-flash-lite` |
+| `GEMINI_VIDEO_MODEL` | On-demand short scene video model | `gemini-omni-1.2-flash` |
+| `GEMINI_THINKING_LEVEL` | Storyboard reasoning level (`low`, `medium`, `high`) | `low` |
+| `GEMINI_MOTION_THINKING_LEVEL` | Motion reasoning level (`minimal`, `low`, `medium`, `high`) | `minimal` |
 | `OPENAI_TIMEOUT_SECONDS` | Request timeout in seconds | `60` |
 | `OPENAI_MAX_RETRIES` | SDK retries for transient and rate-limit errors (`0`-`5`) | `2` |
-| `OPENAI_IMAGE_MODEL` | OpenAI image model | `gpt-image-1` |
+| `OPENAI_IMAGE_MODEL` | OpenAI image model | `gpt-image-2.6-sunburst` |
 | `OPENAI_IMAGE_QUALITY` | Image quality (`low`, `medium`, `high`, or `auto`) | `low` |
 | `OPENAI_IMAGE_SIZE` | Image dimensions | `1024x1024` |
 | `VISUAL_ASSET_DIR` | Persistent backend directory for generated images | `generated_assets` |
@@ -87,7 +93,9 @@ Edit `backend/.env`:
 | `NARRATION_ASSET_DIR` | Persistent backend directory for generated WAV audio and metadata | `generated_audio` |
 | `FRONTEND_ORIGIN` | Frontend origin allowed by backend CORS | `http://localhost:5173` |
 
-For real model and image generation, set `AI_PROVIDER=openai`, provide `OPENAI_API_KEY`, and choose models supported by the Responses and Images APIs. Restart the backend after editing `.env` so the process reloads its settings. Image settings are independently configurable. Generated PNGs are content-addressed by scene prompt, image model, quality, and size, so unchanged illustrations are reused. Mount `VISUAL_ASSET_DIR` on persistent storage in deployments. Image failures are reported in each scene's `imageGenerationStatus` and `imageGenerationError`; the SVG composition remains available. The SDK retries transient and rate-limit failures. Exhausted API quota returns HTTP 402; temporary rate limits return HTTP 429 and a `Retry-After` value. Keep credentials only in the ignored backend `.env`; never place them in frontend code or commit them. `AI_PROVIDER=demo` remains the no-cost, SVG-only mode. Legacy `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` variables are still accepted.
+For Gemini, set `AI_PROVIDER=gemini` and provide `GEMINI_API_KEY`; OpenAI credentials and `OPENAI_BASE_URL` are not used in that mode. The Gemini Interactions API produces schema-validated storyboard JSON with `GEMINI_MODEL`; scene motion uses the cheaper Flash-Lite model and minimal thinking by default. Omni video generation is deliberately on demand: use the scene visual regeneration control to create a cached 3-second, 360p scene clip. Normal storyboard generation uses editable SVG diagrams and structured motion, so it avoids per-scene video-generation charges. Clips are stored in `VISUAL_ASSET_DIR` and composited by the same Remotion scene renderer used in preview and export. The Omni API supports video output through the Interactions API; it does not produce the editable animation specification.
+
+For OpenAI, set `AI_PROVIDER=openai`, provide `OPENAI_API_KEY`, and choose models supported by the Responses and Images APIs. Restart the backend after editing `.env` so the process reloads its settings. Generated assets are content-addressed and unchanged assets are reused. Mount `VISUAL_ASSET_DIR` on persistent storage in deployments. Keep credentials only in the ignored backend `.env`; never place them in frontend code or commit them. `AI_PROVIDER=demo` remains the no-cost, SVG-only mode. Legacy `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` variables are still accepted.
 
 OpenAI narration uses the Speech API through a backend `SpeechProvider`; WAV files and their scene/text/voice/duration metadata are stored under `NARRATION_ASSET_DIR` and served from `/audio/`. Identical scene text, voice, and model reuse the cached audio. Explicit regeneration only targets the selected scene. The frontend playback contract depends on audio URLs and metadata, not on the provider API, so the provider can be replaced without changing frontend playback. OpenAI currently documents `gpt-4o-mini-tts` and voices including `marin` and `cedar`; the Speech API TTS models are scheduled for shutdown on January 6, 2027. Plan to migrate the backend provider before that date. See the [OpenAI text-to-speech guide](https://developers.openai.com/api/docs/guides/text-to-speech), [model page](https://developers.openai.com/api/docs/models/gpt-4o-mini-tts), and [deprecations](https://developers.openai.com/api/docs/deprecations). Demo mode provides explicit browser-native narration and does not call OpenAI.
 
@@ -101,12 +109,14 @@ backend/
     providers/
       base.py                       Provider interface
       demo_provider.py              Deterministic topic-aware generation
+      gemini.py                     Gemini Interactions API and Omni video adapter
       openai_llm.py                 Official OpenAI SDK and Responses API
       speech.py                     Speech provider interface
       openai_speech.py               OpenAI Speech API adapter
     services/
       storyboard_generator.py       Source-grounded generation and regeneration
       narration_audio_generator.py  Scene audio cache, metadata, and storage
+      animation_timeline.py         Frame-based master timeline and validation
       visual_asset_generator.py     Image API, deduplication, and asset storage
       visual_composer.py            Scene-type selection and SVG diagram layout
     schemas/storyboard.py           Pydantic storyboard and animation contracts
@@ -116,6 +126,7 @@ frontend/
   src/
     App.tsx                         Editor, narration, and playback state
     audioPlayback.ts                Generated audio and scene-clock synchronization
+    frameTimeline.ts                24 FPS scene, narration, and animation ranges
     RemotionStoryboard.tsx          Shared frame-based preview/export composition
     frameAnimationEngine.ts         Validated deterministic frame animation registry
     remotion/entry.tsx              Remotion composition registry for server rendering

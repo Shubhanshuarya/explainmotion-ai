@@ -65,6 +65,11 @@ def test_narration_audio_is_cached_with_metadata_and_force_regeneration(
     scene = _scene()
 
     first = asyncio.run(generator.generate_for_scene(scene, "marin"))
+    metadata_file = tmp_path / f"{first.assetId}.json"
+    metadata = json.loads(metadata_file.read_text("utf-8"))
+    metadata["audioDuration"] = 99
+    metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+    scene.subtitles = []
     cached = asyncio.run(generator.generate_for_scene(scene, "marin"))
     regenerated = asyncio.run(generator.generate_for_scene(scene, "marin", force=True))
 
@@ -74,9 +79,9 @@ def test_narration_audio_is_cached_with_metadata_and_force_regeneration(
     assert first.audioAssetUrl == f"/audio/{first.assetId}.wav"
     assert cached.assetId == first.assetId
     assert cached.audioAssetUrl == first.audioAssetUrl
+    assert cached.audioDuration == 1
     assert regenerated.assetId != first.assetId
     assert len(provider.calls) == 2
-    metadata_file = tmp_path / f"{first.assetId}.json"
     assert json.loads(metadata_file.read_text("utf-8"))["narrationText"] == scene.narration
     assert first.wordTimestamps
     assert first.alignmentStatus in ("estimated", "provider", "whisperx")
@@ -180,6 +185,40 @@ def test_scene_narration_regeneration_targets_only_selected_scene():
     assert regenerated.narrationAudio is not None
     assert regenerated.narrationAudio.voiceId == "cedar"
     assert fake_audio.calls == [("scene-2", "cedar", True)]
+
+
+def test_failed_narration_regeneration_clears_stale_subtitle_cues():
+    class FailedNarrationGenerator:
+        async def generate_for_scene(
+            self,
+            scene: Scene,
+            voice_id: str | None = None,
+            *,
+            force: bool = False,
+        ) -> NarrationAudio:
+            return NarrationAudio(
+                sceneId=scene.id,
+                narrationText=scene.narration,
+                voiceId=voice_id or "marin",
+                generationStatus="failed",
+                generationError="Narration generation failed.",
+            )
+
+    scene = _scene()
+    scene.subtitles = [
+        {"text": "Old narration cue", "startTime": 0, "endTime": 1}
+    ]
+    generator = StoryboardGenerator(
+        llm=OpenAILLM(client=cast(AsyncOpenAI, SimpleNamespace())),
+        visual_assets=cast(VisualAssetGenerator, object()),
+        narration_audio=cast(NarrationAudioGenerator, FailedNarrationGenerator()),
+    )
+
+    regenerated = asyncio.run(generator.regenerate_narration(scene, "cedar"))
+
+    assert regenerated.narrationAudio is not None
+    assert regenerated.narrationAudio.generationStatus == "failed"
+    assert regenerated.subtitles == []
 
 
 def test_narration_regeneration_route_returns_422_for_unsupported_voice(monkeypatch):

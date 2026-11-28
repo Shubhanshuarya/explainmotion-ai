@@ -7,8 +7,14 @@ import {
   staticFile,
   useCurrentFrame,
   useVideoConfig,
+  OffthreadVideo,
 } from 'remotion';
 import { FrameAnimationRegistry } from './frameAnimationEngine';
+import {
+  buildFrameTimeline,
+  getSceneDurationFrames,
+  PROJECT_FPS,
+} from './frameTimeline';
 import type {
   AnimationPosition,
   AnimationSpec,
@@ -18,7 +24,7 @@ import type {
   Storyboard,
 } from './types';
 
-export const REMOTION_FPS = 24;
+export const REMOTION_FPS = PROJECT_FPS;
 export const REMOTION_WIDTH = 960;
 export const REMOTION_HEIGHT = 540;
 
@@ -28,29 +34,21 @@ export type RemotionStoryboardProps = {
   assetBaseUrl?: string;
   includeAudio?: boolean;
   reducedMotion?: boolean;
+  sceneDurationFrames?: Record<string, number>;
 };
 
 type RemotionSceneProps = Pick<
   RemotionStoryboardProps,
   'renderAssets' | 'assetBaseUrl' | 'includeAudio' | 'reducedMotion'
-> & { scene: Scene };
-
-function sceneFrames(scene: Scene, fps: number) {
-  const audioDuration = scene.narrationAudio?.audioDuration || 0;
-  return Math.max(1, Math.ceil(Math.max(scene.duration, audioDuration) * fps));
-}
+> & { scene: Scene; durationFrames: number };
 
 export function getStoryboardDurationInFrames(storyboard: Storyboard, fps = REMOTION_FPS) {
-  return storyboard.scenes.reduce((sum, scene) => sum + sceneFrames(scene, fps), 0);
+  return buildFrameTimeline(storyboard, { fps }).durationFrames;
 }
 
 export function getSceneStartFrame(storyboard: Storyboard, sceneId: string, fps = REMOTION_FPS) {
-  let startFrame = 0;
-  for (const scene of storyboard.scenes) {
-    if (scene.id === sceneId) return startFrame;
-    startFrame += sceneFrames(scene, fps);
-  }
-  return startFrame;
+  return buildFrameTimeline(storyboard, { fps }).scenes
+    .find((scene) => scene.sceneId === sceneId)?.startFrame || 0;
 }
 
 function resolveAsset(
@@ -203,12 +201,14 @@ function ObjectIcon({ type }: { type: string }) {
 
 function SceneObject({
   element,
+  assetUrl,
   position,
   frame,
   fps,
   durationFrames,
 }: {
   element: SceneElement;
+  assetUrl: string | null;
   position: AnimationPosition;
   frame: number;
   fps: number;
@@ -255,7 +255,7 @@ function SceneObject({
         zIndex: isPacket ? 4 : 2,
       }}
     >
-      {!isPacket && <span style={{ width: 36, height: 36 }}><ObjectIcon type={element.type} /></span>}
+      {!isPacket && <span style={{ width: 36, height: 36 }}>{assetUrl ? <Img src={assetUrl} style={{ width: 36, height: 36, objectFit: 'contain' }} /> : <ObjectIcon type={element.type} />}</span>}
       {!isPacket && element.label}
     </div>
   );
@@ -311,6 +311,7 @@ function ScenePath({
 
 export function RemotionScene({
   scene,
+  durationFrames,
   renderAssets,
   assetBaseUrl,
   includeAudio = false,
@@ -318,7 +319,6 @@ export function RemotionScene({
 }: RemotionSceneProps) {
   const currentFrame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const durationFrames = Math.max(1, Math.ceil(scene.duration * fps));
   const frame = reducedMotion ? durationFrames - 1 : currentFrame;
   const objectElements = useMemo(
     () => scene.elements.filter((element) => element.type !== 'arrow' && element.type !== 'path'),
@@ -391,6 +391,10 @@ export function RemotionScene({
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.18 }}
         />
       )}
+      {scene.videoAssetUrl && (() => {
+        const video = resolveAsset(`video:${scene.id}`, scene.videoAssetUrl, resolvedProps);
+        return video ? <OffthreadVideo src={video} muted style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.32 }} /> : null;
+      })()}
       <div style={{ position: 'absolute', top: 28, left: 36, right: 36, zIndex: 5 }}>
         <div style={{ fontSize: 12, letterSpacing: 2, opacity: 0.7 }}>
           {scene.visualType.replace('-', ' ').toUpperCase()}
@@ -473,6 +477,7 @@ export function RemotionScene({
             <SceneObject
               key={element.id}
               element={element}
+              assetUrl={resolveAsset(`element:${scene.id}:${element.id}`, element.assetUrl, resolvedProps)}
               position={position}
               frame={frame}
               fps={fps}
@@ -580,7 +585,8 @@ export function RemotionStoryboard(props: RemotionStoryboardProps) {
   return (
     <AbsoluteFill>
       {props.storyboard.scenes.map((scene) => {
-        const durationInFrames = sceneFrames(scene, REMOTION_FPS);
+        const durationInFrames = props.sceneDurationFrames?.[scene.id]
+          ?? getSceneDurationFrames(scene, REMOTION_FPS);
         const from = startFrame;
         startFrame += durationInFrames;
         return (
@@ -592,6 +598,7 @@ export function RemotionStoryboard(props: RemotionStoryboardProps) {
           >
             <RemotionScene
               scene={scene}
+              durationFrames={durationInFrames}
               renderAssets={props.renderAssets}
               assetBaseUrl={props.assetBaseUrl}
               includeAudio={props.includeAudio}

@@ -1,5 +1,6 @@
+import re
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.motion_planner import MotionPlan
 
@@ -64,6 +65,12 @@ class LipSyncVisemeEvent(BaseModel):
     startTime: float = Field(default=0, ge=0)
     endTime: float = Field(default=0, ge=0)
 
+    @model_validator(mode="after")
+    def validate_order(self):
+        if self.endTime <= self.startTime:
+            raise ValueError("Viseme endTime must be after startTime")
+        return self
+
 
 class CharacterAnimation(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -74,6 +81,12 @@ class CharacterAnimation(BaseModel):
     startTime: float = Field(default=0, ge=0)
     endTime: float | None = Field(default=None, ge=0)
     visemes: list[LipSyncVisemeEvent] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_order(self):
+        if self.endTime is not None and self.endTime < self.startTime:
+            raise ValueError("Character endTime must not precede startTime")
+        return self
 
 
 class SoundEffect(BaseModel):
@@ -119,8 +132,8 @@ class SubtitleSegment(BaseModel):
 
     @model_validator(mode="after")
     def validate_order(self):
-        if self.endTime < self.startTime:
-            raise ValueError("Subtitle endTime must not precede startTime")
+        if self.endTime <= self.startTime:
+            raise ValueError("Subtitle endTime must be after startTime")
         return self
 
 
@@ -130,6 +143,12 @@ class WordTimestamp(BaseModel):
     word: str
     startTime: float = Field(ge=0)
     endTime: float = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_order(self):
+        if self.endTime <= self.startTime:
+            raise ValueError("Word endTime must be after startTime")
+        return self
 
 
 class AnimationInstruction(BaseModel):
@@ -229,6 +248,17 @@ class SceneElement(BaseModel):
     animations: list[AnimationInstruction] = Field(default_factory=list)
     animationSpec: list[AnimationSpec] = Field(default_factory=list)
     pathData: str | None = None
+    assetUrl: str | None = Field(default=None, max_length=64)
+
+    @field_validator("assetUrl")
+    @classmethod
+    def validate_asset_url(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(
+            r"/assets/element_[0-9a-f]{32}\.(?:png|jpg|webp)",
+            value,
+        ):
+            raise ValueError("Element asset must reference an uploaded image asset")
+        return value
 
 
 class SceneConnection(BaseModel):
@@ -327,6 +357,7 @@ class Scene(BaseModel):
     connections: list[SceneConnection] = Field(default_factory=list)
     annotations: list[SceneAnnotation] = Field(default_factory=list)
     visualAsset: VisualAsset | None = None
+    videoAssetUrl: str | None = None
     imageGenerationStatus: VisualAssetStatus = "disabled"
     imageGenerationError: str | None = None
     narrationAudio: NarrationAudio | None = None
@@ -365,6 +396,8 @@ class Scene(BaseModel):
         if self.camera.effect != "none":
             if self.camera.endTime is None:
                 self.camera.endTime = float(self.duration)
+            elif self.camera.endTime < self.camera.startTime:
+                raise ValueError("Camera endTime must not precede startTime")
         if self.audioStart is not None and self.audioEnd is not None:
             if self.audioEnd < self.audioStart:
                 raise ValueError("Audio endTime must not precede startTime")
