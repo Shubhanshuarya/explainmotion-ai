@@ -30,6 +30,7 @@ import {
   exportStoryboard,
 } from './api';
 import { ScenePreview } from './ScenePreview';
+import { ExplainerDownload } from './ExplainerDownload';
 import { FlowStep } from './FlowStep';
 import { OutlineEditor } from './OutlineEditor';
 import { QuizPanel } from './QuizPanel';
@@ -100,11 +101,13 @@ export default function App() {
   const [loadedPresenter, setLoadedPresenter] = useState<string | null>(null);
   const [loadedMaster, setLoadedMaster] = useState<MasterScript | null>(null);
   const [loadedQuiz, setLoadedQuiz] = useState<Quiz | null>(null);
+  const [loadedSceneMerged, setLoadedSceneMerged] = useState<string | null>(null);
   const [loadedScript, setLoadedScript] = useState<FullScript | null>(null);
   const [loadedVideo, setLoadedVideo] = useState<FullVideoManifest | null>(null);
   const [selected, setSelected] = useState('');
   const [audience, setAudience] = useState('Non-technical business stakeholders');
   const [duration, setDuration] = useState(90);
+  const durationOk = Number.isInteger(duration) && duration >= 10 && duration <= 600;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [instruction, setInstruction] = useState('Make this scene easier for a business stakeholder to understand.');
@@ -378,6 +381,7 @@ export default function App() {
       setLoadedPresenter(result.presenterImage ?? null);
       setLoadedMaster(result.script ?? null);
       setLoadedQuiz(result.quiz ?? null);
+      setLoadedSceneMerged(result.sceneMerged ?? null);
       setLoadedScript(result.fullScript ?? null);
       setLoadedVideo(result.fullVideo ?? null);
       setOutline(result.storyboard ? null : result.outline);
@@ -414,6 +418,7 @@ export default function App() {
       setLoadedPresenter(null);
       setLoadedMaster(null);
       setLoadedQuiz(null);
+      setLoadedSceneMerged(null);
       setLoadedScript(null);
       setLoadedVideo(null);
     } catch (cause) {
@@ -467,7 +472,7 @@ export default function App() {
   }
 
   function addOutlineScene() {
-    setOutline((current) => current && current.scenes.length < 10 ? ({
+    setOutline((current) => current && current.scenes.length < 30 ? ({
       ...current,
       scenes: [...current.scenes, {
         id: `scene-${current.scenes.length + 1}`,
@@ -778,13 +783,28 @@ export default function App() {
               <input value={audience} onChange={(event) => setAudience(event.target.value)} />
             </div>
             <div className="field">
-              <label>VIDEO LENGTH</label>
-              <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
-                <option value={60}>1 minute</option>
-                <option value={90}>90 seconds</option><option value={120}>2 minutes</option><option value={180}>3 minutes</option><option value={300}>5 minutes</option>
-              </select>
+              <label htmlFor="video-length">VIDEO LENGTH (IN SECONDS)</label>
+              <div className="seconds-input">
+                <input
+                  id="video-length"
+                  type="number"
+                  inputMode="numeric"
+                  min={10}
+                  max={600}
+                  step={1}
+                  value={Number.isFinite(duration) && duration > 0 ? duration : ''}
+                  onChange={(event) => setDuration(Math.floor(Number(event.target.value)) || 0)}
+                  aria-describedby="video-length-help"
+                />
+                <span>seconds</span>
+              </div>
+              <p id="video-length-help" className={`seconds-help${durationOk ? '' : ' bad'}`}>
+                {durationOk
+                  ? <>Type seconds only: <b>60</b> = 1 minute, <b>120</b> = 2 minutes.</>
+                  : 'Enter a length between 10 and 600 seconds.'}
+              </p>
             </div>
-            <button className="primary full" disabled={busy || source.trim().length < 20} onClick={plan}>
+            <button className="primary full" disabled={busy || source.trim().length < 20 || !durationOk} onClick={plan}>
               <WandSparkles size={17} />{busy && !outline ? 'Planning scenes...' : 'Plan scenes'}
             </button>
             <p className="hint">Step 1: AI plans the lesson as scenes. Review them, then create the video.</p>
@@ -1144,6 +1164,9 @@ export default function App() {
                       loadedMaster={loadedMaster}
                       loadedScript={loadedScript}
                       loadedVideo={loadedVideo}
+                      loadedSceneMerged={loadedSceneMerged}
+                      seconds={duration}
+                      onSecondsChange={setDuration}
                       onResultId={adoptResultId}
                     />
                   </FlowStep>
@@ -1154,6 +1177,7 @@ export default function App() {
                     actions={<span className="pill">plays with voice-over</span>}
                   >
                     <ScenePreview board={board} activeId={active?.id || ''} onActiveChange={selectScene} />
+                    <ExplainerDownload board={board} />
                   </FlowStep>
                   <FlowStep
                     n="05"

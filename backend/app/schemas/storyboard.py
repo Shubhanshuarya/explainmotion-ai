@@ -448,7 +448,7 @@ class Storyboard(BaseModel):
 class GenerateRequest(BaseModel):
     sourceText: str = Field(min_length=20)
     audience: str = "Non-technical business stakeholders"
-    duration: int = Field(default=90, ge=15, le=300)
+    duration: int = Field(default=90, ge=10, le=600)
     outline: "Outline | None" = None
 
 class RegenerateRequest(BaseModel):
@@ -485,7 +485,7 @@ class Outline(BaseModel):
     flowType: Literal[
         "user-flow", "data-flow", "process-flow", "timeline", "comparison", "architecture", "sequence-diagram"
     ] = "process-flow"
-    scenes: list[OutlineScene] = Field(min_length=2, max_length=10)
+    scenes: list[OutlineScene] = Field(min_length=2, max_length=30)
     teachingLevel: str = Field(default="", max_length=700)
     presenter: str = Field(default="", max_length=900)
     setting: str = Field(default="", max_length=600)
@@ -495,7 +495,7 @@ class Outline(BaseModel):
 class OutlineRequest(BaseModel):
     sourceText: str = Field(min_length=3)
     audience: str = "Student"
-    duration: int = Field(default=45, ge=15, le=300)
+    duration: int = Field(default=45, ge=10, le=600)
 
 
 GenerateRequest.model_rebuild()

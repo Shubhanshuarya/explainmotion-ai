@@ -418,6 +418,26 @@ async def generate_scene_video(request: SceneVideoRequest):
     }
 
 
+class SceneMergeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sceneIds: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/results/{result_id}/scene-videos/merge")
+async def merge_scene_videos(result_id: str, request: SceneMergeRequest):
+    """Free: join the scene videos generated one by one into a single video. No Gemini call is made."""
+    from app.services.scene_video_service import join_scene_videos
+
+    try:
+        merged = await run_in_threadpool(join_scene_videos, result_id, request.sceneIds)
+    except result_store.ResultNotFound as exc:
+        raise HTTPException(status_code=404, detail="Result not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"resultId": result_id, **merged}
+
+
 @router.post("/results/{result_id}/script/generate")
 async def generate_master_script_endpoint(result_id: str, request: ScriptRequest):
     from app.providers.openai_json_llm import OpenAIJsonLLM
@@ -463,13 +483,13 @@ async def save_script_endpoint(result_id: str, script: dict):
     return {"saved": True}
 
 
-# ---- Single whole-topic animated video (max 30 s). GPT writes the script; Gemini only renders on click. ----
+# ---- Single whole-topic animated video (any length from 10 s; made of parts of at most 15 s). GPT writes the script; Gemini only renders on click. ----
 
 class FullScriptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     storyboard: Storyboard
-    totalSeconds: int = Field(default=30, ge=10, le=30)
+    totalSeconds: int = Field(default=30, ge=10, le=600)
 
 
 class FullVideoRequest(BaseModel):

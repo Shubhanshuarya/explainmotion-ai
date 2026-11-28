@@ -15,11 +15,14 @@ type Props = {
   loadedMaster: MasterScript | null;
   loadedScript: FullScript | null;
   loadedVideo: FullVideoManifest | null;
+  loadedSceneMerged: string | null;
+  seconds: number;
+  onSecondsChange: (seconds: number) => void;
   onResultId: (resultId: string) => void;
 };
 
 /** The AI video step: a single animated video for the whole topic, or one clip per scene. Both stay mounted. */
-export function VideoStudio({ board, active, loadedVideos, loadedPresenter, loadedMaster, loadedScript, loadedVideo, onResultId }: Props) {
+export function VideoStudio({ board, active, loadedVideos, loadedPresenter, loadedMaster, loadedScript, loadedVideo, loadedSceneMerged, seconds, onSecondsChange, onResultId }: Props) {
   const [mode, setMode] = useState<Mode>('single');
   return (
     <div className="f-group">
@@ -29,7 +32,7 @@ export function VideoStudio({ board, active, loadedVideos, loadedPresenter, load
       </div>
 
       <div hidden={mode !== 'single'}>
-        <FullVideoPanel board={board} initialScript={loadedScript} initialVideo={loadedVideo} onResultId={onResultId} />
+        <FullVideoPanel board={board} initialScript={loadedScript} initialVideo={loadedVideo} seconds={seconds} onSecondsChange={onSecondsChange} onResultId={onResultId} />
       </div>
 
       <div hidden={mode !== 'scene'}>
@@ -41,6 +44,7 @@ export function VideoStudio({ board, active, loadedVideos, loadedPresenter, load
               active={active}
               initialVideos={loadedVideos}
               initialPresenter={loadedPresenter}
+              initialMerged={loadedSceneMerged}
               onResultId={onResultId}
             />
           </div>

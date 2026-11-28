@@ -93,3 +93,8 @@ export const generateQuiz = (storyboard: Storyboard, count: number) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ storyboard, count }),
   });
+export const mergeSceneVideos = (id: string, sceneIds: string[]) =>
+  call<{ resultId: string; url: string; sceneCount: number; seconds: number }>(
+    `/api/results/${encodeURIComponent(id)}/scene-videos/merge`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sceneIds }) },
+  );

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Film, Loader2 } from 'lucide-react';
-import { generateSceneVideo, getAssetUrl, getVideoConfig, type SceneVideoResult } from './api';
+import { Film, Layers, Loader2 } from 'lucide-react';
+import { generateSceneVideo, getAssetUrl, getVideoConfig, mergeSceneVideos, type SceneVideoResult } from './api';
 import type { Scene, Storyboard } from './types';
 
 type Status = 'idle' | 'loading' | 'error';
@@ -14,12 +14,14 @@ export function GenerateVideoPanel({
   active,
   initialVideos = {},
   initialPresenter = null,
+  initialMerged = null,
   onResultId,
 }: {
   board: Storyboard;
   active: Scene;
   initialVideos?: Record<string, string>;
   initialPresenter?: string | null;
+  initialMerged?: string | null;
   onResultId?: (resultId: string) => void;
 }) {
   const [videos, setVideos] = useState<Record<string, string>>(initialVideos);
@@ -27,6 +29,9 @@ export function GenerateVideoPanel({
   const [status, setStatus] = useState<Record<string, Status>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [presenter, setPresenter] = useState<string | null>(initialPresenter);
+  const [merged, setMerged] = useState<{ url: string; seconds?: number; scenes?: number } | null>(initialMerged ? { url: initialMerged } : null);
+  const [merging, setMerging] = useState(false);
+  const [mergeError, setMergeError] = useState('');
   const [config, setConfig] = useState<{ model: string; resolution: string; draftResolution: string } | null>(null);
 
   useEffect(() => {
@@ -41,6 +46,7 @@ export function GenerateVideoPanel({
       // cache-bust so a regenerated clip replaces the previous one in the player
       setVideos((v) => ({ ...v, [scene.id]: `${result.videoUrl}?t=${Date.now()}` }));
       setResults((r) => ({ ...r, [scene.id]: result }));
+      setMerged(null); // a regenerated scene makes the joined video out of date
       if (result.resultId && result.resultId !== board.resultId) onResultId?.(result.resultId);
       if (result.presenterImageUrl) setPresenter(`${result.presenterImageUrl}?t=${Date.now()}`);
       setStatus((s) => ({ ...s, [scene.id]: 'idle' }));
@@ -56,6 +62,24 @@ export function GenerateVideoPanel({
       `Generate 1 AI video clip (${res}${config ? `, ${config.model}` : ''}) for “${active.title}”?\n\n` +
       'This is a paid API call and runs only because you clicked the button.',
     );
+  }
+
+  const sceneCount = board.scenes.length;
+  const withVideo = board.scenes.filter((scene) => videos[scene.id]).length;
+  const allReady = sceneCount > 0 && withVideo === sceneCount;
+
+  async function mergeAll() {
+    if (!board.resultId || !allReady) return;
+    setMerging(true);
+    setMergeError('');
+    try {
+      const result = await mergeSceneVideos(board.resultId, board.scenes.map((scene) => scene.id));
+      setMerged({ url: `${result.url}?t=${Date.now()}`, seconds: result.seconds, scenes: result.sceneCount });
+    } catch (cause) {
+      setMergeError(cause instanceof Error ? cause.message : 'The scene videos could not be joined.');
+    } finally {
+      setMerging(false);
+    }
   }
 
   const current = status[active.id] || 'idle';
@@ -111,6 +135,39 @@ export function GenerateVideoPanel({
         <button className="btn btn-solid" disabled={current === 'loading'} onClick={() => confirmed('final') && run(active, 'final')}>
           <Film size={15} /> {url ? 'Regenerate' : 'Generate'} final · {config?.resolution ?? '720p'}
         </button>
+      </div>
+
+      <div className="block" style={{ marginTop: 16, background: 'var(--em-field)' }}>
+        <div className="block-title">
+          <b>3 · Join all scene videos into one</b>
+          <span className="pill">{withVideo} of {sceneCount} scenes ready</span>
+        </div>
+        <div className="speech-meter" aria-hidden="true" style={{ marginBottom: 12 }}>
+          <span style={{ width: `${sceneCount ? (withVideo / sceneCount) * 100 : 0}%` }} />
+        </div>
+        <div className="row">
+          <button className="btn btn-solid" disabled={!allReady || merging || !board.resultId} onClick={mergeAll}>
+            {merging ? <Loader2 className="spin" size={15} /> : <Layers size={15} />}
+            {merging ? 'Joining…' : 'Join all scene videos'}
+          </button>
+          <span className="muted" style={{ fontSize: 11.5 }}>
+            {allReady
+              ? 'Free and instant. Nothing is sent to Gemini.'
+              : `Generate a video for each scene first. ${sceneCount - withVideo} scene${sceneCount - withVideo === 1 ? '' : 's'} still to go.`}
+          </span>
+        </div>
+        {mergeError && <p className="note note-error" role="alert" style={{ marginTop: 12 }}>{mergeError}</p>}
+        {merged && (
+          <div style={{ marginTop: 14 }} className="f-group">
+            <div className="video-frame"><video key={merged.url} src={getAssetUrl(merged.url)} controls playsInline /></div>
+            <div className="row-between">
+              <span className="muted" style={{ fontSize: 11.5 }}>
+                {merged.scenes ? `${merged.scenes} scenes · ` : ''}{merged.seconds ? `${merged.seconds}s · ` : ''}saved in the Library and in generated_videos
+              </span>
+              <a className="btn btn-ghost btn-sm" href={getAssetUrl(merged.url)} download="all-scenes.mp4">Download</a>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

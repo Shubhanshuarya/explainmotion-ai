@@ -15,13 +15,21 @@ function SavedVideos({ id }: { id: string }) {
   const titles = new Map((result.storyboard?.scenes ?? []).map((scene, index) => [scene.id, `Scene ${index + 1}: ${scene.title}`]));
   const entries = Object.entries(result.videos).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
   const full = result.fullVideo?.parts ?? [];
-  if (entries.length === 0 && full.length === 0) return <p className="note">No videos saved for this lesson yet.</p>;
+  const sceneMerged = result.sceneMerged;
+  if (entries.length === 0 && full.length === 0 && !sceneMerged) return <p className="note">No videos saved for this lesson yet.</p>;
   return (
     <div className="library-videos">
       {full.length > 0 && (
         <figure>
           <figcaption>Single video · {result.fullVideo?.quality ?? 'draft'} quality</figcaption>
           <PartsPlayer parts={full} />
+        </figure>
+      )}
+      {sceneMerged && (
+        <figure>
+          <figcaption>All scene videos joined into one</figcaption>
+          <video src={getAssetUrl(sceneMerged)} controls preload="metadata" playsInline />
+          <a href={getAssetUrl(sceneMerged)} download="all-scenes.mp4">Download</a>
         </figure>
       )}
       {entries.map(([sceneId, url]) => (

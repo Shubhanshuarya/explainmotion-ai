@@ -131,3 +131,62 @@ def test_ai_video_uses_the_short_script_so_it_fits_one_clip():
     assert clip_seconds_for(S) <= 15
     S.videoScript = "A spoon scoops. A fork pokes. Try both!"
     assert video_script(S) == "A spoon scoops. A fork pokes. Try both!"  # the dedicated short script wins
+
+
+from media_helpers import HAS_FFMPEG, make_clip  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_scene_videos_are_joined_in_scene_order_for_free(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.services.mp4_merge import validate_mp4
+
+    monkeypatch.setattr(settings, "results_dir", tmp_path / "results")
+    monkeypatch.setattr(settings, "video_asset_dir", tmp_path / "generated_videos")
+    rid = result_store.create_result("x", "Child", 30, "Joined")
+    client = TestClient(app)
+    ids = ["scene-1", "scene-2", "scene-3"]
+
+    # nothing is joined until EVERY scene has a video
+    for done, scene_id in enumerate(ids):
+        response = client.post(f"/api/results/{rid}/scene-videos/merge", json={"sceneIds": ids})
+        assert response.status_code == 409 and "Missing" in response.json()["detail"]
+        assert scene_id in response.json()["detail"]
+        make_clip(result_store.video_path(rid, scene_id), 1 + done * 0.5, "red", 300 + 100 * done)
+
+    data = client.post(f"/api/results/{rid}/scene-videos/merge", json={"sceneIds": ids}).json()
+    assert data["sceneCount"] == 3 and abs(data["seconds"] - 4.5) < 0.1 and data["url"].endswith("/merged/scenes-merged.mp4")
+    merged = settings.results_dir / rid / "merged" / "scenes-merged.mp4"
+    assert abs(validate_mp4(merged)["duration"] - 4.5) < 0.1
+    assert (settings.video_asset_dir / rid / "scenes-merged.mp4").is_file()
+    loaded = result_store.load_result(rid)
+    assert loaded["sceneMerged"] == data["url"] and sorted(loaded["videos"]) == ids  # the joined file is not mistaken for a scene
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_scenes_made_at_different_quality_give_a_clear_message(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr(settings, "results_dir", tmp_path / "results")
+    monkeypatch.setattr(settings, "video_asset_dir", tmp_path / "generated_videos")
+    rid = result_store.create_result("x", "Child", 30, "Mixed")
+    make_clip(result_store.video_path(rid, "scene-1"), 1, size="320x180")
+    make_clip(result_store.video_path(rid, "scene-2"), 1, size="640x360")  # e.g. a final-quality clip among drafts
+    response = TestClient(app).post(f"/api/results/{rid}/scene-videos/merge", json={"sceneIds": ["scene-1", "scene-2"]})
+    assert response.status_code == 409 and "different quality" in response.json()["detail"]
+    assert not (settings.results_dir / rid / "merged" / "scenes-merged.mp4").exists()
+    assert TestClient(app).post("/api/results/nope/scene-videos/merge", json={"sceneIds": ["a"]}).status_code == 404
+
+
+def test_regenerating_a_scene_removes_the_out_of_date_joined_video(tmp_path, monkeypatch):
+    board = _board(tmp_path, monkeypatch)
+    merged = result_store.merged_scenes_path(board.resultId)
+    merged.write_bytes(b"old joined video")
+    asyncio.run(SceneVideoService(llm=FakeLLM(), generator=FakeGenerator()).generate_scene(board, board.scenes[0], "draft"))
+    assert not merged.exists()
+    assert result_store.load_result(board.resultId)["sceneMerged"] is None

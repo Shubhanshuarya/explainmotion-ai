@@ -90,13 +90,15 @@ class Trans:
 CLIENT = SimpleNamespace(images=Images(), audio=SimpleNamespace(transcriptions=Trans()))
 
 
-def test_thirty_seconds_is_exactly_two_videos_of_fifteen():
+def test_any_length_is_split_into_equal_parts_of_at_most_fifteen_seconds():
     assert full_video.plan_segments(30) == [15, 15]
     assert full_video.plan_segments(15) == [15] and full_video.plan_segments(10) == [10]
-    assert full_video.plan_segments(25) == [13, 12] and full_video.plan_segments(99) == [15, 15]  # capped at 30
-    for total in range(10, 31):
+    assert full_video.plan_segments(25) == [13, 12] and full_video.plan_segments(45) == [15, 15, 15]
+    assert full_video.plan_segments(120) == [15] * 8
+    for total in range(10, 601):
         plan = full_video.plan_segments(total)
-        assert sum(plan) == total and len(plan) <= 2 and all(p <= 15 for p in plan)
+        assert sum(plan) == total and all(3 <= p <= 15 for p in plan)
+    assert sum(full_video.plan_segments(9999)) == 600  # a safety cap, not a product limit
 
 
 def test_script_is_single_with_one_prompt_and_no_segments(board):
@@ -110,7 +112,7 @@ def test_script_is_single_with_one_prompt_and_no_segments(board):
 
 
 def test_split_keeps_every_word_in_order():
-    for plan in ([15, 15], [13, 12], [15]):
+    for plan in ([15, 15], [13, 12], [15], [15, 15, 15], [10] * 6):
         chunks = full_video.split_script(SCRIPT, plan)
         assert len(chunks) == len(plan) and all(chunks)
         assert " ".join(chunks).split() == SCRIPT.split()
@@ -205,7 +207,8 @@ def test_api_script_edit_and_generate_requires_script_first(board, monkeypatch):
     payload = {"storyboard": board.model_dump(mode="json"), "totalSeconds": 20}
 
     assert client.post("/api/full-video/generate", json={"storyboard": payload["storyboard"], "quality": "draft"}).status_code == 409
-    assert client.post("/api/full-video/script", json={**payload, "totalSeconds": 45}).status_code == 422  # > 30 s
+    assert client.post("/api/full-video/script", json={**payload, "totalSeconds": 601}).status_code == 422  # above the cap
+    assert client.post("/api/full-video/script", json={**payload, "totalSeconds": 9}).status_code == 422  # below the minimum
 
     data = client.post("/api/full-video/script", json=payload).json()
     script = data["script"]
@@ -289,3 +292,51 @@ def test_join_existing_reports_problems_instead_of_crashing(board):
     (folder / "manifest.json").write_text(json.dumps({"quality": "draft", "totalSeconds": 30, "joined": False, "parts": parts}))
     assert client.post(f"/api/results/{board.resultId}/full-video/merge").status_code == 409
     assert (folder / "part-1.mp4").read_bytes() == b"junk"  # the originals are never touched
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_forty_five_seconds_is_three_calls_joined_into_one_video(board):
+    script = asyncio.run(full_video.generate_full_script(board, 45, FakeLLM()))
+    gen = FakeGen(real=True)
+    manifest = asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, gen, "draft"))
+    assert sorted(c["seconds"] for c in gen.calls) == [15, 15, 15]
+    assert manifest["joined"] is True and len(manifest["parts"]) == 1 and manifest["callCount"] == 3 and manifest["warning"] is None
+    assert manifest["parts"][0]["clipSeconds"] == 45
+    assert manifest["parts"][0]["url"].endswith("/full_video/video.mp4")
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_a_failed_part_is_retried_alone_and_nothing_is_paid_twice(board):
+    script = asyncio.run(full_video.generate_full_script(board, 45, FakeLLM()))
+
+    first = FakeGen(fail_on=2, real=True)
+    manifest = asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, first, "draft"))
+    assert len(first.calls) == 3 and "Part 2 could not be generated" in manifest["warning"] and "not paid for twice" in manifest["warning"]
+    assert manifest["joined"] is False and [p["part"] for p in manifest["parts"]] == [1, 2]  # the two finished parts are kept
+
+    retry = FakeGen(real=True)
+    manifest = asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, retry, "draft"))
+    assert len(retry.calls) == 1 and manifest["reusedParts"] == 2  # only the missing part is generated (and paid for)
+    assert manifest["joined"] is True and manifest["warning"] is None and manifest["totalSeconds"] == 45
+
+    again = FakeGen(real=True)
+    asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, again, "draft"))
+    assert len(again.calls) == 0  # identical request: everything is reused, nothing is charged
+
+    script.visualPrompt += " A new detail."  # a changed prompt makes the old parts out of date
+    changed = FakeGen(real=True)
+    asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, changed, "draft"))
+    assert len(changed.calls) == 3
+
+    final_quality = FakeGen(real=True)
+    asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, final_quality, "final"))
+    assert len(final_quality.calls) == 3  # a different quality is a different video
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is only used here to make and verify test clips")
+def test_a_two_minute_video_is_eight_parts_joined(board):
+    script = asyncio.run(full_video.generate_full_script(board, 120, FakeLLM()))
+    gen = FakeGen(real=True)
+    manifest = asyncio.run(full_video.generate_full_video(board.resultId, script, CLIENT, gen, "draft"))
+    assert len(gen.calls) == 8 and manifest["joined"] is True and manifest["parts"][0]["clipSeconds"] == 120
+    assert manifest["parts"][0]["speechMatch"] is None  # too long to transcribe in one go: the check is skipped

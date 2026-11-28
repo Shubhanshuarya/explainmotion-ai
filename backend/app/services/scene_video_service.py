@@ -201,6 +201,7 @@ class SceneVideoService:
 
         await asyncio.to_thread(render)
         if storyboard.resultId:
+            (dest.parent.parent / "merged" / "scenes-merged.mp4").unlink(missing_ok=True)  # joined video is now out of date
             result_store.mirror_video(storyboard.resultId, dest, dest.name)
         check = await check_speech(client, dest, video_script(scene))
         if check and storyboard.resultId:
@@ -209,3 +210,33 @@ class SceneVideoService:
             except OSError:
                 logger.warning("Could not store the speech check", exc_info=True)
         return {"path": dest, "quality": quality, "reference": reference, "speech": check}
+
+
+def join_scene_videos(result_id: str, scene_ids: list[str]) -> dict:
+    """Join the already generated scene videos, in the given scene order, into ONE file. Free: no Gemini call.
+
+    Raises ValueError with a message the user can act on.
+    """
+    from app.services.mp4_merge import MergeError, merge_mp4, validate_mp4
+
+    if not scene_ids:
+        raise ValueError("There are no scenes to join.")
+    paths = [result_store.video_path(result_id, scene_id) for scene_id in scene_ids]
+    missing = [scene_id for scene_id, path in zip(scene_ids, paths) if not path.is_file()]
+    if missing:
+        raise ValueError("Generate a video for every scene first. Missing: " + ", ".join(missing))
+    target = result_store.merged_scenes_path(result_id)
+    try:
+        merge_mp4(paths, target)
+        seconds = validate_mp4(target)["duration"]
+    except MergeError as exc:
+        raise ValueError(
+            "The scene videos could not be joined. This usually means some were generated at a different quality "
+            f"(draft and final) or size; generate them all the same way and try again. ({exc})"
+        ) from exc
+    result_store.mirror_video(result_id, target, "scenes-merged.mp4")
+    return {
+        "url": f"/results/{result_id}/merged/{target.name}",
+        "sceneCount": len(paths),
+        "seconds": round(seconds, 1),
+    }

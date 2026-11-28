@@ -44,7 +44,7 @@ STEP 4 - SCENES. Teaching arc (adapt to the topic):
 
 Rules:
 - Choose the best flowType for THIS topic: user-flow, data-flow, process-flow, timeline, comparison, architecture, sequence-diagram.
-- Scene count: about one scene per 14 seconds of the requested video length (min 5 when the length allows, max 10). Every scene teaches exactly ONE distinct idea, and each scene has room to EXPLAIN it properly: what it is, why it works that way, and a concrete example.
+- Scene count: use `suggestedSceneCount` (about one scene per 14 seconds of the requested video length; never fewer than 4 unless the video is very short). Every scene teaches exactly ONE distinct idea, and each scene has room to EXPLAIN it properly: what it is, why it works that way, and a concrete example.
 - Templates: hook, steps (flow of 2-5 labelled steps), stage (animated demonstration with moving labelled objects and arrows), equation, compare, recap.
 - Never invent facts. Titles are short, specific to the topic, never generic ("Introduction", "Overview").
 - Scene ids must be scene-1, scene-2, ... in order. The `goal` states what the viewer should understand after that scene and which example or analogy the presenter uses."""
@@ -95,7 +95,12 @@ class LessonGenerator:
         outline = await self.llm.generate_structured(
             instructions=_OUTLINE_INSTRUCTIONS,
             input_text=json.dumps(
-                {"topic": source_text, "audience": audience, "videoLengthSeconds": duration},
+                {
+                    "topic": source_text,
+                    "audience": audience,
+                    "videoLengthSeconds": duration,
+                    "suggestedSceneCount": max(2, min(30, round(duration / 14))),
+                },
                 ensure_ascii=False,
             ),
             output_model=Outline,

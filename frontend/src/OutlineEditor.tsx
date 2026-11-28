@@ -120,7 +120,7 @@ export function OutlineEditor({ outline, duration, busy, onChange, onPatchScene,
       <div className="outline-bar">
         <p>Happy with the plan? Writing the scenes and voice-over takes a minute.</p>
         <div className="row">
-          <button className="btn btn-ghost" onClick={onAdd} disabled={outline.scenes.length >= 10}><Plus size={15} /> Add scene</button>
+          <button className="btn btn-ghost" onClick={onAdd} disabled={outline.scenes.length >= 30}><Plus size={15} /> Add scene</button>
           <button className="btn btn-solid btn-lg" disabled={busy} onClick={onCreate}>
             {busy ? <Loader2 className="spin" size={16} /> : <Clapperboard size={16} />}
             {busy ? 'Writing scenes…' : 'Create explainer video'}

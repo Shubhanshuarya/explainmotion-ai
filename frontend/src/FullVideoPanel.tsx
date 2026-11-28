@@ -2,17 +2,11 @@ import { useEffect, useState } from 'react';
 import { Clapperboard, FileText, Film, Info, Link2, Loader2, Save } from 'lucide-react';
 import { generateFullScript, generateFullVideo, getAssetUrl, getVideoConfig, mergeFullVideo, saveFullScript } from './api';
 import { PartsPlayer } from './PartsPlayer';
+import { MAX_SECONDS, MIN_SECONDS, splitFor } from './videoPlan';
 import type { FullScript, FullVideoManifest, Storyboard } from './types';
 
 const DRAFT_DOLLARS_PER_SECOND = 0.023; // listed 360p price; only an estimate
 const SPEECH_WORDS_PER_SECOND = 2.3;
-
-/** Same split the backend uses: up to 15 s is one video, anything longer is exactly two videos of at most 15 s. */
-function splitFor(seconds: number): number[] {
-  if (seconds <= 15) return [seconds];
-  const first = Math.ceil(seconds / 2);
-  return [first, seconds - first];
-}
 
 /**
  * ONE animated teaching video for the whole topic: one spoken script and one visual production prompt.
@@ -22,16 +16,20 @@ export function FullVideoPanel({
   board,
   initialScript = null,
   initialVideo = null,
+  seconds,
+  onSecondsChange,
   onResultId,
 }: {
   board: Storyboard;
   initialScript?: FullScript | null;
   initialVideo?: FullVideoManifest | null;
+  /** The video length in seconds. It is shared with the "Video length" box of the source material. */
+  seconds: number;
+  onSecondsChange: (seconds: number) => void;
   onResultId?: (resultId: string) => void;
 }) {
   const [script, setScript] = useState<FullScript | null>(initialScript);
   const [video, setVideo] = useState<FullVideoManifest | null>(initialVideo);
-  const [seconds, setSeconds] = useState(initialScript?.totalSeconds ?? 15);
   const [writing, setWriting] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState('');
@@ -82,7 +80,7 @@ export function FullVideoPanel({
     const ok = window.confirm(
       `Generate the draft video (360p, ${script.totalSeconds} seconds)${model ? ` with ${model}` : ''}?\n\n` +
       (split.length > 1
-        ? `Gemini makes at most 15 seconds per call, so this is ${split.length} videos of ${split.join(' s and ')} s that are joined into one video afterwards (${split.length} paid calls).\n`
+        ? `Gemini makes at most 15 seconds per call, so this is ${split.length} videos (${split.slice(0, 6).join(' s, ')} s${split.length > 6 ? ', …' : ''}) that are joined into one video afterwards: ${split.length} paid calls.\nIf one part fails, the finished parts are kept and a second click pays only for the missing ones.\n`
         : 'This is a single paid call.\n') +
       `Estimated cost: roughly $${estimate}.\nIt runs only because you clicked the button.`,
     );
@@ -123,6 +121,7 @@ export function FullVideoPanel({
   const speechSeconds = Math.ceil(words / SPEECH_WORDS_PER_SECOND);
   const tooLong = script ? speechSeconds + 1 > script.totalSeconds : false;
   const fill = script ? Math.min(100, Math.round(((speechSeconds + 1) / script.totalSeconds) * 100)) : 0;
+  const lengthOk = Number.isInteger(seconds) && seconds >= MIN_SECONDS && seconds <= MAX_SECONDS;
   const split = splitFor(script?.totalSeconds ?? seconds);
 
   return (
@@ -134,31 +133,49 @@ export function FullVideoPanel({
         </div>
         <div className="row">
           <div>
-            <label className="f-label" htmlFor="fv-length">Video length</label>
-            <select id="fv-length" className="f-select" value={seconds} onChange={(event) => setSeconds(Number(event.target.value))}>
-              <option value={10}>10 seconds</option>
-              <option value={15}>15 seconds · one video</option>
-              <option value={20}>20 seconds · two parts, joined</option>
-              <option value={25}>25 seconds · two parts, joined</option>
-              <option value={30}>30 seconds · 15 s + 15 s, joined</option>
-            </select>
+            <label className="f-label" htmlFor="fv-length">Video length · seconds</label>
+            <div className="seconds-input">
+              <input
+                id="fv-length"
+                className="f-input"
+                type="number"
+                inputMode="numeric"
+                min={MIN_SECONDS}
+                max={MAX_SECONDS}
+                step={1}
+                style={{ width: 130 }}
+                value={Number.isFinite(seconds) && seconds > 0 ? seconds : ''}
+                onChange={(event) => onSecondsChange(Math.floor(Number(event.target.value)) || 0)}
+              />
+              <span>seconds</span>
+            </div>
           </div>
           <div style={{ alignSelf: 'flex-end' }}>
-            <button className="btn btn-soft" style={{ height: 40 }} disabled={writing} onClick={writeScript}>
+            <button className="btn btn-soft" style={{ height: 40 }} disabled={writing || !lengthOk} onClick={writeScript}>
               {writing ? <Loader2 className="spin" size={15} /> : <FileText size={15} />}
               {script ? 'Rewrite the script' : 'Generate the video script'}
             </button>
           </div>
         </div>
-        <p className="note" style={{ marginTop: 12 }}>
+        <p className={`note${lengthOk ? '' : ' note-error'}`} style={{ marginTop: 12 }}>
           <Info size={14} />
           <span>
-            Gemini makes at most 15 seconds per call. {seconds <= 15
-              ? <>This length is <b>one video</b> from one call.</>
-              : <>{seconds} seconds is made as <b>two videos of {split.join(' s and ')} s</b> that are <b>joined into one video</b> automatically.</>}{' '}
-            You still write and edit just one script and one prompt.
+            {!lengthOk
+              ? <>Enter a length between {MIN_SECONDS} and {MAX_SECONDS} seconds. This box is the same as the video length in the source material.</>
+              : <>
+                Type the length in <b>seconds only</b> (60 = 1 minute, 120 = 2 minutes). Gemini makes at most 15 seconds per call, so{' '}
+                {split.length === 1
+                  ? <>this is <b>one video</b> from one call.</>
+                  : <>this is made as <b>{split.length} parts</b> ({split.slice(0, 4).join(' s + ')} s{split.length > 4 ? ' + …' : ''}) that are <b>joined into one video</b> automatically.</>}{' '}
+                You still write and edit just one script and one prompt.
+              </>}
           </span>
         </p>
+        {script && script.totalSeconds !== seconds && lengthOk && (
+          <p className="note note-warn" style={{ marginTop: 12 }}>
+            <Info size={14} /><span>This script was written for {script.totalSeconds} seconds. Click “Rewrite the script” to write it for {seconds} seconds.</span>
+          </p>
+        )}
         {error && <p className="note note-error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
 
         {script && (
@@ -211,14 +228,14 @@ export function FullVideoPanel({
               Generate draft video
             </button>
             <span className="muted" style={{ fontSize: 11.5 }}>
-              {split.length > 1 ? `${split.length} videos · ` : ''}about ${(script.totalSeconds * DRAFT_DOLLARS_PER_SECOND).toFixed(2)} · asks you to confirm first
+              {split.length > 1 ? `${split.length} paid calls · ` : '1 paid call · '}about ${(script.totalSeconds * DRAFT_DOLLARS_PER_SECOND).toFixed(2)} · asks you to confirm first
             </span>
           </div>
           {dirty && <p className="note note-warn" style={{ marginTop: 12 }}>Save your script edits before generating.</p>}
           {rendering && (
             <p className="note" style={{ marginTop: 12 }}>
               <Loader2 className="spin" size={14} />
-              <span>Generating {split.length > 1 ? `${split.length} videos` : 'the video'}… this can take several minutes. You can keep editing.</span>
+              <span>Generating {split.length > 1 ? `${split.length} parts` : 'the video'}… this can take several minutes. You can keep editing.</span>
             </p>
           )}
 

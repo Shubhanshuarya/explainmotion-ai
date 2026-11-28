@@ -260,6 +260,7 @@ export type LoadedResult = {
   fullScript?: FullScript | null;
   fullVideo?: FullVideoManifest | null;
   quiz?: Quiz | null;
+  sceneMerged?: string | null;
 };
 
 export type SceneScript = { sceneId: string; title: string; clipSeconds: number; spokenScript: string; visualPrompt: string };
@@ -285,6 +286,8 @@ export type FullVideoManifest = {
   presenterImage: string | null;
   joined?: boolean;
   warning?: string | null;
+  callCount?: number;
+  reusedParts?: number;
 };
 
 export type QuizQuestion = { id: string; question: string; options: string[]; answerIndex: number; explanation: string; sceneId: string | null };

@@ -311,3 +311,19 @@ details.fold > .fold-body { padding: 14px; display: grid; gap: 14px; }
 .quiz-why { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--em-soft); font-size: 12.5px; line-height: 1.55; color: #4f6257; }
 .quiz-why b { color: var(--em-ink); }
 @media (max-width: 640px) { .scene-nav .btn { padding: 0 8px; } .scene-nav .btn span { display: none; } }
+
+/* ---------- length typed in seconds ---------- */
+.seconds-input { display: flex; align-items: center; gap: 10px; }
+.seconds-input input { flex: 1; min-width: 0; }
+.seconds-input span { font: 500 11px 'DM Mono', monospace; color: var(--em-muted); letter-spacing: .5px; }
+.seconds-help { margin: 7px 2px 0; font-size: 11px; line-height: 1.5; color: var(--em-muted); }
+.seconds-help.bad { color: var(--em-error); }
+input[type='number'].f-input { font-variant-numeric: tabular-nums; }
+
+/* ---------- fixes from review: clipped dropdown text, cramped text boxes ---------- */
+.template-chip .f-select { padding: 0 28px 0 10px; line-height: 32px; text-overflow: ellipsis; }
+.template-chip { min-width: 0; }
+.scene-row .top { gap: 8px; }
+.setup-card .f-area { min-height: 150px; font-size: 12.5px; line-height: 1.6; field-sizing: content; max-height: 340px; }
+.f-select { padding-top: 0; padding-bottom: 0; line-height: 38px; }
+@media (max-width: 1100px) { .setup-grid { grid-template-columns: 1fr; } }

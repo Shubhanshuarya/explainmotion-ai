@@ -7,6 +7,7 @@ it never shows in the script. Generating the video (paid Gemini calls) only ever
 confirmed user click.
 """
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -20,12 +21,13 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from app.core.config import settings
 from app.schemas.storyboard import Storyboard
 from app.services import result_store
-from app.services.mp4_merge import MergeError, merge_mp4
+from app.services.mp4_merge import MergeError, merge_mp4, mp4_duration_seconds
 
 logger = logging.getLogger(__name__)
 
 MIN_TOTAL_SECONDS = 10
-MAX_TOTAL_SECONDS = 30
+MAX_TOTAL_SECONDS = 600  # a safety cap (40 paid calls), not a product limit
+SPEECH_CHECK_MAX_SECONDS = 90
 MAX_CLIP_SECONDS = 15
 SPEECH_WPS = 2.3
 DRAFT_RESOLUTION = "360p"
@@ -110,12 +112,11 @@ def speech_seconds(text: str) -> int:
 
 
 def plan_segments(total_seconds: int) -> list[int]:
-    """One video up to 15 s; above that exactly two videos (30 s -> 15 s + 15 s), each at most 15 s."""
+    """Equal parts of at most 15 s: 10 -> [10], 30 -> [15, 15], 45 -> [15, 15, 15], 25 -> [13, 12]."""
     total = max(MIN_TOTAL_SECONDS, min(MAX_TOTAL_SECONDS, int(total_seconds)))
-    if total <= MAX_CLIP_SECONDS:
-        return [total]
-    first = math.ceil(total / 2)
-    return [first, total - first]
+    parts = math.ceil(total / MAX_CLIP_SECONDS)
+    base, extra = divmod(total, parts)
+    return [base + (1 if i < extra else 0) for i in range(parts)]
 
 
 def check_fits(script: FullScript) -> None:
@@ -232,20 +233,24 @@ def call_prompt(script: FullScript, index: int, seconds: list[int], words: str, 
         "clothing and colours exactly as in that image in every frame.\n\n"
         if has_reference else ""
     )
-    if len(seconds) == 1:
+    count = len(seconds)
+    if count == 1:
         window = ""
     elif index == 0:
         window = (
-            f"This video is part 1 of 2: it covers the first {seconds[0]} seconds ([0s]-[{end}s]) of a "
+            f"This video is part 1 of {count}: it covers the first {seconds[0]} seconds ([0s]-[{end}s]) of a "
             f"{script.totalSeconds}-second lesson. Perform only the beats of the timeline below that fall in "
             f"[0s]-[{end}s]. It ends mid-lesson, not with a conclusion, because part 2 follows.\n\n"
         )
     else:
+        last = index == count - 1
         window = (
-            f"This video is part 2 of 2: it covers seconds {start}-{end} of a {script.totalSeconds}-second lesson and "
-            f"directly follows part 1. Open in the same room, lighting and character pose as the end of part 1, without "
-            f"re-introducing the topic. Treat second {start} of the timeline below as [0s] and perform only the beats "
-            f"that fall in {start}-{end}s.\n\n"
+            f"This video is part {index + 1} of {count}: it covers seconds {start}-{end} of a {script.totalSeconds}-second "
+            f"lesson and directly follows part {index}. Open in the same room, lighting and character pose as the end of "
+            f"part {index}, without re-introducing the topic. Treat second {start} of the timeline below as [0s] and "
+            f"perform only the beats that fall in {start}-{end}s. "
+            + ("It is the last part, so it ends the lesson with the takeaway." if last else f"It ends mid-lesson because part {index + 2} follows.")
+            + "\n\n"
         )
     continuity = f"{script.continuity.strip()}\n\n" if script.continuity.strip() else ""
     return (
@@ -256,12 +261,25 @@ def call_prompt(script: FullScript, index: int, seconds: list[int], words: str, 
     )
 
 
+def _prompt_hash(prompt: str, seconds: int, quality: str) -> str:
+    return hashlib.sha256(f"{quality}|{seconds}|{prompt}".encode("utf-8")).hexdigest()[:24]
+
+
+def _load_state(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 async def generate_full_video(
     result_id: str, script: FullScript, client, generator, quality: str = "draft"
 ) -> dict:
-    """Render the video: ONE Gemini call up to 15 s, otherwise TWO independent calls of at most 15 s each.
+    """Render the video: one Gemini call per part of at most 15 s, then join the parts into ONE file.
 
-    Paid: only call from an explicit, confirmed user click.
+    Paid: only call from an explicit, confirmed user click. Parts that were already generated for exactly the same
+    prompt and quality are reused (not paid for again), so repeating a run after a failed part only pays for what is
+    missing.
     """
     from types import SimpleNamespace
 
@@ -284,39 +302,50 @@ async def generate_full_video(
     resolution = DRAFT_RESOLUTION if quality == "draft" else None
     refs = [reference] if reference else None
     sem = asyncio.Semaphore(max(1, settings.gemini_video_concurrency))
+    state = _load_state(folder)
+    (folder / "video.mp4").unlink(missing_ok=True)  # a joined file from an earlier run is rebuilt below
 
-    def render(index: int) -> Path:
+    prompts = [call_prompt(script, i, seconds, words[i], reference is not None) for i in range(len(seconds))]
+    hashes = [_prompt_hash(prompts[i], seconds[i], quality) for i in range(len(seconds))]
+
+    def render(index: int) -> tuple[Path, bool]:
         number = index + 1
         dest = folder / f"part-{number}.mp4"
-        prompt = call_prompt(script, index, seconds, words[index], reference is not None)
-        (folder / f"call-{number}.prompt.txt").write_text(prompt, encoding="utf-8")
+        (folder / f"call-{number}.prompt.txt").write_text(prompts[index], encoding="utf-8")
+        if state.get(str(number)) == hashes[index] and dest.is_file() and mp4_duration_seconds(dest) is not None:
+            return dest, True  # already generated for exactly this prompt: no new paid call
         scene = SimpleNamespace(id=f"part-{number}", title=script.title, duration=seconds[index])
         tmp = dest.with_name(dest.stem + ".tmp.mp4")
         with httpx.Client(timeout=60, follow_redirects=True) as http:
             generator._generate_clip(
-                http, None, scene, tmp, prompt=prompt, seconds=seconds[index],
+                http, None, scene, tmp, prompt=prompts[index], seconds=seconds[index],
                 reference_images=refs, resolution=resolution,
             )
         tmp.replace(dest)
-        return dest
+        return dest, False
 
-    async def run(index: int) -> Path:
+    async def run(index: int):
         async with sem:
             return await asyncio.to_thread(render, index)
 
     results = await asyncio.gather(*(run(i) for i in range(len(seconds))), return_exceptions=True)
-    done = [(i, r) for i, r in enumerate(results) if isinstance(r, Path)]
-    failed = [(i, r) for i, r in enumerate(results) if not isinstance(r, Path)]
+    done = [(i, r[0]) for i, r in enumerate(results) if not isinstance(r, BaseException)]
+    failed = [(i, r) for i, r in enumerate(results) if isinstance(r, BaseException)]
+    reused = sum(1 for r in results if not isinstance(r, BaseException) and r[1])
+    for i, _ in done:  # remember what is finished, so a repeated run only pays for the missing parts
+        state[str(i + 1)] = hashes[i]
+    (folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
     if not done:
         raise failed[0][1]
     warning = None
     if failed:
-        index, error = failed[0]
+        missing = ", ".join(str(i + 1) for i, _ in failed)
         warning = (
-            f"Part {index + 1} could not be generated ({error}). Only the other part was saved, so the video is "
-            f"shorter than the {script.totalSeconds} seconds you asked for."
+            f"Part{'s' if len(failed) > 1 else ''} {missing} could not be generated ({failed[0][1]}). "
+            f"The finished parts were saved. Click Generate again to retry only the missing part"
+            f"{'s' if len(failed) > 1 else ''}: finished parts are reused and not paid for twice."
         )
-        logger.warning("Video part failed; part=%s error=%s", index + 1, error)
+        logger.warning("Video parts failed; parts=%s error=%s", missing, failed[0][1])
 
     # Join the parts into ONE video file right away. Never fatal: if it cannot be done safely the parts are kept.
     parts = []
@@ -325,9 +354,10 @@ async def generate_full_video(
         joined_path, merge_note = _try_join(folder, [path for _, path in done])
         if merge_note:
             warning = merge_note
+    check_speech_ok = script.totalSeconds <= SPEECH_CHECK_MAX_SECONDS  # long videos are too big to transcribe in one go
     if joined_path is not None:
         result_store.mirror_video(result_id, joined_path, "single-video.mp4")
-        check = await check_speech(client, joined_path, " ".join(words))
+        check = await check_speech(client, joined_path, " ".join(words)) if check_speech_ok else None
         parts.append({
             "part": 1,
             "url": f"/results/{result_id}/full_video/{joined_path.name}",
@@ -337,9 +367,9 @@ async def generate_full_video(
         })
     else:
         for number, (index, path) in enumerate(done, start=1):
-            archive = "single-video.mp4" if len(done) == 1 else f"single-video-part-{number}.mp4"
+            archive = "single-video.mp4" if len(done) == 1 else f"single-video-part-{index + 1}.mp4"
             result_store.mirror_video(result_id, path, archive)
-            check = await check_speech(client, path, words[index])
+            check = await check_speech(client, path, words[index]) if check_speech_ok else None
             parts.append({
                 "part": number,
                 "url": f"/results/{result_id}/full_video/{path.name}",
@@ -351,6 +381,8 @@ async def generate_full_video(
         "quality": quality,
         "totalSeconds": sum(seconds[i] for i, _ in done),
         "joined": len(parts) == 1,
+        "callCount": len(seconds),
+        "reusedParts": reused,
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "parts": parts,
         "presenterImage": f"/results/{result_id}/full_video_presenter.png" if reference else None,

@@ -9,6 +9,7 @@ Every generation gets its own folder under RESULTS_DIR:
         storyboard.json   the full storyboard (kept up to date as the user edits)
         audio/<scene>.wav narration audio generated for each scene
         quiz.json          the multiple-choice quiz
+        merged/            all scene videos joined into one file (on request)
         script.json/.md    scene-by-scene production script (optional)
         videos/<scene>.mp4 scene-wise AI clips (also copied to generated_videos/<id>/) (only created on an explicit, confirmed user click)
         full_video/        the single animated teaching video: script.json/.md, part-N.mp4, prompts, manifest.json
@@ -160,6 +161,13 @@ def mirror_video(result_id: str, source: Path, name: str) -> Path | None:
         return None
 
 
+def merged_scenes_path(result_id: str) -> Path:
+    """Where the joined scene-by-scene video lives (kept out of videos/ so it is not mistaken for a scene clip)."""
+    folder = result_dir(result_id) / "merged"
+    folder.mkdir(exist_ok=True)
+    return folder / "scenes-merged.mp4"
+
+
 def save_export(result_id: str, filename: str, content: bytes) -> None:
     folder = result_dir(result_id) / "exports"
     folder.mkdir(exist_ok=True)
@@ -202,6 +210,9 @@ def load_result(result_id: str) -> dict:
     return {
         "presenterImage": f"/results/{result_id}/presenter.png" if (folder / "presenter.png").is_file() else None,
         "audios": audios,
+        "sceneMerged": (
+            f"/results/{result_id}/merged/scenes-merged.mp4" if (folder / "merged" / "scenes-merged.mp4").is_file() else None
+        ),
         "script": _read_json(folder / "script.json"),
         "quiz": _read_json(folder / "quiz.json"),
         "fullScript": _read_json(folder / "full_video" / "script.json"),
