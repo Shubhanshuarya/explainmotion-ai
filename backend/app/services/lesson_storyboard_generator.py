@@ -11,7 +11,7 @@ import logging
 import math
 
 from app.providers.openai_speech import OpenAISpeechProvider
-from app.services.lesson_generator import LessonGenerator
+from app.services.lesson_generator import LessonGenerator, narration_budget
 from app.services.narration_audio_generator import NarrationAudioGenerator
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ class LessonStoryboardGenerator(StoryboardProviderBase):
         self, source_text: str, audience: str, duration: int, outline: Outline | None = None
     ) -> Storyboard:
         outline = outline or await self.generate_outline(source_text, audience, duration)
-        storyboard = await self.lessons.build_storyboard(outline, source_text, audience)
+        storyboard = await self.lessons.build_storyboard(outline, source_text, audience, duration)
         await self._narrate(storyboard)
         return storyboard
 
@@ -56,7 +56,7 @@ class LessonStoryboardGenerator(StoryboardProviderBase):
                 return
             scene.narrationAudio = audio
             if audio.generationStatus == "ready" and audio.audioDuration > 0:
-                scene.duration = max(scene.duration, min(60, math.ceil(audio.audioDuration) + 1))
+                scene.duration = max(scene.duration, min(60, math.ceil(audio.audioDuration + 0.3)))  # never shorter than the speech
 
         await asyncio.gather(*(one(scene) for scene in storyboard.scenes))
         storyboard.totalDuration = max(1, sum(scene.duration for scene in storyboard.scenes))
@@ -71,7 +71,8 @@ class LessonStoryboardGenerator(StoryboardProviderBase):
             scenes=[outline_scene, outline_scene],
         )
         updated = await self.lessons.build_scene(
-            outline, outline_scene, scene.order, source_text, "the same audience", instruction
+            outline, outline_scene, scene.order, source_text, "the same audience", instruction,
+            budget=narration_budget(scene.duration, 1),
         )
         if mode == "narration_only":
             return scene.model_copy(update={"narration": updated.narration, "duration": updated.duration})

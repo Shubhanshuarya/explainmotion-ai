@@ -6,13 +6,13 @@ export function TopBar({ view, onView, onNew }: { view: View; onView: (view: Vie
   return (
     <header className="x-top">
       <div className="x-top-in">
-        <button className="x-brand" onClick={() => onView('studio')} aria-label="ExplainMotion home">
+        <button className="x-brand" onClick={() => onView('studio')} aria-label="ExplainMotion AI home">
           <span className="x-logo"><Clapperboard size={19} /></span>
-          <b>ExplainMotion</b>
+          <b>ExplainMotion <span className="x-ai">AI</span></b>
         </button>
         <nav className="x-nav" aria-label="Main">
           <button aria-current={view === 'studio' ? 'page' : undefined} onClick={() => onView('studio')}><Plus size={16} /><span>Create</span></button>
-          <button aria-current={view === 'library' ? 'page' : undefined} onClick={() => onView('library')}><FolderOpen size={16} /><span>My lessons</span></button>
+          <button aria-current={view === 'library' ? 'page' : undefined} onClick={() => onView('library')}><FolderOpen size={16} /><span>My videos</span></button>
         </nav>
       </div>
     </header>

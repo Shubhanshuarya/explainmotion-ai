@@ -44,7 +44,7 @@ STEP 4 - SCENES. Teaching arc (adapt to the topic):
 
 Rules:
 - Choose the best flowType for THIS topic: user-flow, data-flow, process-flow, timeline, comparison, architecture, sequence-diagram.
-- Scene count: use `suggestedSceneCount` (about one scene per 14 seconds of the requested video length; never fewer than 4 unless the video is very short). Every scene teaches exactly ONE distinct idea, and each scene has room to EXPLAIN it properly: what it is, why it works that way, and a concrete example.
+- Scene count: use `suggestedSceneCount` (about one scene per 20 seconds of the requested video length; the video must fit its requested length, so a short video has few scenes). Every scene teaches exactly ONE distinct idea, and each scene has room to EXPLAIN it properly: what it is, why it works that way, and a concrete example.
 - Templates: hook, steps (flow of 2-5 labelled steps), stage (animated demonstration with moving labelled objects and arrows), equation, compare, recap.
 - Never invent facts. Titles are short, specific to the topic, never generic ("Introduction", "Overview").
 - Scene ids must be scene-1, scene-2, ... in order. The `goal` states what the viewer should understand after that scene and which example or analogy the presenter uses."""
@@ -54,13 +54,13 @@ _SCENE_INSTRUCTIONS = """You are an award-winning teacher writing ONE scene of a
 Follow the `teachingLevel` rules you are given to the letter: vocabulary, sentence length, pace, analogy sources, tone and depth. Re-read them before writing every sentence. If the audience is young, use simple words and short sentences even if the topic is hard; if it is expert, use exact domain terms.
 
 NARRATION (what the presenter says):
-- 45 to 75 words (about 18 to 30 seconds of speech). First person, directly to the viewer, as this presenter would actually talk (see `presenter`): warm and conversational, contractions fine, SHORT sentences, simple words.
-- TEACH it properly, in this order: (1) say the idea in one simple sentence; (2) explain HOW or WHY it works, step by step, in plain words; (3) give one concrete everyday example (a real object, number or situation the audience knows); (4) finish with a tiny takeaway or a quick question to think about. Define any new word the first time you use it.
+- LENGTH IS A HARD LIMIT: write between `narrationWords.min` and `narrationWords.max` words (about `targetSeconds` seconds of speech). The whole video has a fixed length that the viewer chose, so never go over `narrationWords.max`, even if the idea feels incomplete. First person, directly to the viewer, as this presenter would actually talk (see `presenter`): warm and conversational, contractions fine, SHORT sentences, simple words.
+- TEACH it properly within that budget, in this order: (1) say the idea in one simple sentence; (2) explain HOW or WHY it works in plain words; (3) give one concrete everyday example; (4) finish with a tiny takeaway or a quick question. With a large budget do all four; with a small budget (under about 25 words) keep only the idea and a tiny example. Define any new word the first time you use it.
 - Written to be HEARD: spell out symbols and formulas in words ("force equals mass times acceleration"), no parentheses, bullets, emojis or stage directions, no unexplained jargon.
 - Name the things being shown in the order they appear and use the same key words as the on-screen labels.
 - Flow with the rest of the video (see allScenes): never repeat earlier scenes or give away later ones; use a natural bridge ("Now...", "But what if...") when it fits. The hook opens with the question; the recap ends on the single most important idea.
 
-VIDEO SCRIPT (`videoScript`): a SHORT version of this scene's narration for a separate 15-second AI video clip: 24 to 32 words, same simple language, the single most important idea plus the example. It must stand on its own.
+VIDEO SCRIPT (`videoScript`): a SHORT version of this scene's narration for a separate AI video clip of at most 15 seconds: at most 32 words (and never more than `narrationWords.max`), same simple language, the single most important idea plus the example. It must stand on its own.
 
 ON-SCREEN CONTENT by template (fill only what the template needs, leave the rest empty):
 - hook: headline = a curious question or surprising fact (<= 12 words); subline = one supporting line.
@@ -104,9 +104,48 @@ class SceneContent(BaseModel):
         return data
 
 
-def duration_for_narration(narration: str) -> int:
+SECONDS_PER_SCENE = 20  # a scene explains one idea properly in about this long
+PLAYER_PAD_SECONDS = 0.5  # the player holds every scene a moment longer than its speech
+
+
+def suggested_scene_count(total_seconds: int) -> int:
+    return max(2, min(30, round(total_seconds / SECONDS_PER_SCENE)))
+
+
+def narration_budget(total_seconds: int, scene_count: int) -> dict:
+    """How many words each scene may use so that all scenes together fit the length the user asked for."""
+    target = max(3.0, total_seconds / max(1, scene_count) - PLAYER_PAD_SECONDS)
+    max_words = max(8, round(target * 2.4))  # the voice speaks about 2.5 words a second
+    min_words = min(max_words, max(6, round(target * 2.0)))
+    return {"targetSeconds": round(target), "min": min_words, "max": max_words}
+
+
+def outline_scene_seconds(outline: Outline) -> int:
+    return len(outline.scenes) * SECONDS_PER_SCENE
+
+
+def trim_to_words(text: str, max_words: int) -> str:
+    """Keep whole sentences while they fit; if even the first is too long, cut it at the word limit."""
+    text = text.strip()
+    if word_count(text) <= max_words:
+        return text
+    kept: list[str] = []
+    for sentence in re.findall(r"[^.!?]+[.!?]+[\"')]*|[^.!?]+$", text):
+        if word_count(" ".join(kept + [sentence.strip()])) > max_words:
+            break
+        kept.append(sentence.strip())
+    if kept:
+        return " ".join(kept)
+    return " ".join(text.split()[:max_words]).rstrip(",;:") + "."
+
+
+def word_count(text: str) -> int:
+    return len(re.findall(r"\S+", text))
+
+
+def duration_for_narration(narration: str, min_seconds: int = MIN_SCENE_SECONDS) -> int:
     words = len(re.findall(r"\S+", narration))
-    return max(MIN_SCENE_SECONDS, min(MAX_SCENE_SECONDS, round(words / WORDS_PER_SECOND) + 1))
+    return max(min_seconds, min(MAX_SCENE_SECONDS, round(words / WORDS_PER_SECOND) + 1))
 
 
 class LessonGenerator:
@@ -122,7 +161,7 @@ class LessonGenerator:
                     "topic": source_text,
                     "audience": audience,
                     "videoLengthSeconds": duration,
-                    "suggestedSceneCount": max(2, min(30, round(duration / 14))),
+                    "suggestedSceneCount": suggested_scene_count(duration),
                 },
                 ensure_ascii=False,
             ),
@@ -140,12 +179,11 @@ class LessonGenerator:
         source_text: str,
         audience: str,
         instruction: str = "",
+        budget: dict | None = None,
     ) -> Scene:
+        budget = budget or narration_budget(outline_scene_seconds(outline), len(outline.scenes))
         async with self._sem:
-            content = await self._structured_with_retry(
-                instructions=_SCENE_INSTRUCTIONS,
-                input_text=json.dumps(
-                    {
+            payload = {
                         "videoTitle": outline.title,
                         "topic": source_text,
                         "audience": audience,
@@ -163,14 +201,32 @@ class LessonGenerator:
                             "goal": outline_scene.goal,
                             "template": outline_scene.template,
                         },
+                        "narrationWords": {"min": budget["min"], "max": budget["max"]},
+                        "targetSeconds": budget["targetSeconds"],
                         "extraInstruction": instruction,
-                    },
-                    ensure_ascii=False,
-                ),
+                    }
+            content = await self._structured_with_retry(
+                instructions=_SCENE_INSTRUCTIONS,
+                input_text=json.dumps(payload, ensure_ascii=False),
                 output_model=SceneContent,
             )
+            if word_count(content.narration) > budget["max"] + 3:  # the model ignored the limit: ask once more, by name
+                payload["problem"] = (
+                    f"Your narration had {word_count(content.narration)} words but the limit is {budget['max']}. "
+                    f"Rewrite this scene with a narration of at most {budget['max']} words."
+                )
+                content = await self._structured_with_retry(
+                    instructions=_SCENE_INSTRUCTIONS,
+                    input_text=json.dumps(payload, ensure_ascii=False),
+                    output_model=SceneContent,
+                )
+        # whatever the model did, the video keeps the length that was asked for
+        content.narration = trim_to_words(content.narration, budget["max"])
+        if content.videoScript:
+            content.videoScript = trim_to_words(content.videoScript, min(32, budget["max"]))
         content.lesson.template = outline_scene.template
-        return self.to_scene(outline, outline_scene, order, content)
+        # a short video leaves less than the usual 5 s minimum per scene
+        return self.to_scene(outline, outline_scene, order, content, max(2, min(MIN_SCENE_SECONDS, budget["targetSeconds"])))
 
     async def _structured_with_retry(self, **kwargs):
         """The model occasionally returns an invalid shape twice in a row; one more full try rescues almost all of those."""
@@ -182,7 +238,9 @@ class LessonGenerator:
             return await self.llm.generate_structured(**kwargs)
 
     @staticmethod
-    def to_scene(outline: Outline, outline_scene: OutlineScene, order: int, content: SceneContent) -> Scene:
+    def to_scene(
+        outline: Outline, outline_scene: OutlineScene, order: int, content: SceneContent, min_seconds: int = MIN_SCENE_SECONDS
+    ) -> Scene:
         visual_type = outline.flowType if outline_scene.template == "steps" else {
             "hook": "user-flow",
             "stage": "data-flow",
@@ -197,18 +255,19 @@ class LessonGenerator:
             narration=content.narration.strip(),
             visualPrompt=outline_scene.goal,
             visualType=visual_type,
-            duration=duration_for_narration(content.narration),
+            duration=duration_for_narration(content.narration, min_seconds),
             transition=AnimationInstruction(type="fade-in", duration=400),
             lesson=content.lesson,
             videoScript=content.videoScript.strip() or None,
         )
 
     async def build_storyboard(
-        self, outline: Outline, source_text: str, audience: str
+        self, outline: Outline, source_text: str, audience: str, total_seconds: int | None = None
     ) -> Storyboard:
+        budget = narration_budget(total_seconds or len(outline.scenes) * SECONDS_PER_SCENE, len(outline.scenes))
         scenes = await asyncio.gather(
             *(
-                self.build_scene(outline, s, index, source_text, audience)
+                self.build_scene(outline, s, index, source_text, audience, budget=budget)
                 for index, s in enumerate(outline.scenes, start=1)
             )
         )

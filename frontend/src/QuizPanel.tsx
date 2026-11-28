@@ -6,7 +6,7 @@ import type { Quiz, Storyboard } from './types';
 const LETTERS = ['A', 'B', 'C', 'D'];
 
 /**
- * A short multiple-choice quiz (5 to 10 questions) written by GPT from what the lesson teaches.
+ * A short multiple-choice quiz (5 to 10 questions) written by GPT from what the video teaches.
  * Click an answer to see right or wrong with a simple explanation; the score updates as you go.
  */
 export function QuizPanel({
@@ -55,7 +55,7 @@ export function QuizPanel({
       <div className="block">
         <div className="block-title">
           <b>Write the quiz</b>
-          <span className="pill">GPT · based on your lesson</span>
+          <span className="pill">GPT · based on your video</span>
         </div>
         <div className="row">
           <div>
@@ -72,7 +72,7 @@ export function QuizPanel({
           </div>
         </div>
         <p className="note" style={{ marginTop: 12 }}>
-          <span>Simple questions with four choices, in the same easy words as the lesson. Each answer comes with a short explanation.</span>
+          <span>Simple questions with four choices, in the same easy words as the video. Each answer comes with a short explanation.</span>
         </p>
         {error && <p className="note note-error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
       </div>
@@ -129,7 +129,7 @@ export function QuizPanel({
               <CircleCheck size={15} />
               <span>
                 <b>You got {correct} out of {total}.</b>{' '}
-                {correct === total ? 'Perfect score!' : correct >= Math.ceil(total * 0.7) ? 'Great job, you understood the lesson well.' : 'Watch the explainer video again, then try the quiz once more.'}
+                {correct === total ? 'Perfect score!' : correct >= Math.ceil(total * 0.7) ? 'Great job, you understood the video well.' : 'Watch the explainer video again, then try the quiz once more.'}
               </span>
             </p>
           )}

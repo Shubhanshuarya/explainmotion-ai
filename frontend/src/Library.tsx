@@ -16,7 +16,7 @@ function SavedVideos({ id }: { id: string }) {
   const entries = Object.entries(result.videos).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
   const full = result.fullVideo?.parts ?? [];
   const sceneMerged = result.sceneMerged;
-  if (entries.length === 0 && full.length === 0 && !sceneMerged) return <p className="note">No videos saved for this lesson yet.</p>;
+  if (entries.length === 0 && full.length === 0 && !sceneMerged) return <p className="note">No AI videos have been generated here yet.</p>;
   return (
     <div className="library-videos">
       {full.length > 0 && (
@@ -72,14 +72,14 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <section className="library">
       <div className="x-page-head">
-        <h1>My lessons</h1>
-        <p>Everything you have made is saved here. Open a lesson to keep editing, watch it, or take its quiz.</p>
+        <h1>My videos</h1>
+        <p>Everything you have made is saved here. Open a video to keep editing, watch it, or take its quiz.</p>
       </div>
       {items && items.length > 0 && (
         <div className="library-tools">
           <label className="library-search">
             <Search size={16} />
-            <input type="search" placeholder="Search your lessons" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search lessons" />
+            <input type="search" placeholder="Search your videos" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search videos" />
           </label>
           <button className="x-chip" aria-pressed={onlyVideos} onClick={() => setOnlyVideos((value) => !value)}><Film size={14} /> With AI videos</button>
           <span className="muted" style={{ fontSize: 13 }}>{shown.length} of {items.length}</span>
@@ -93,7 +93,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
           <p>Plan and create an explainer video and it will show up here.</p>
         </div>
       )}
-      {items && items.length > 0 && shown.length === 0 && <p className="x-help" style={{ marginTop: 18 }}>No lessons match. Try a different search.</p>}
+      {items && items.length > 0 && shown.length === 0 && <p className="x-help" style={{ marginTop: 18 }}>No videos match. Try a different search.</p>}
       <div className="library-grid">
         {shown.map((item) => (
           <article className="library-card" key={item.id}>

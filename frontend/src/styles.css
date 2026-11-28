@@ -190,3 +190,6 @@ button, input, select, textarea { font-family: inherit; }
   .x-fields .lesson-row input:last-child { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* "AI" in the logo */
+.x-ai { color: var(--em-brand); }

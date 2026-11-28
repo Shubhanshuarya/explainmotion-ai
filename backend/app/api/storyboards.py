@@ -123,7 +123,7 @@ async def generate_outline(request: OutlineRequest):
     if not hasattr(provider, "generate_outline"):
         raise HTTPException(
             status_code=503,
-            detail="Lesson outlines need AI_PROVIDER=openai and OPENAI_API_KEY.",
+            detail="Scene plans need AI_PROVIDER=openai and OPENAI_API_KEY.",
         )
     try:
         outline = await provider.generate_outline(request.sourceText, request.audience, request.duration)
@@ -141,7 +141,7 @@ async def generate_outline(request: OutlineRequest):
     except OpenAIServiceError as exc:
         raise HTTPException(status_code=503, detail="OpenAI is temporarily unavailable. Retry shortly.") from exc
     except OpenAIProviderError as exc:
-        raise HTTPException(status_code=502, detail="GPT could not plan the lesson outline.") from exc
+        raise HTTPException(status_code=502, detail="GPT could not plan the scenes.") from exc
 
 
 @router.post("/storyboards/validate")

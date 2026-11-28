@@ -123,3 +123,69 @@ def test_a_scene_that_fails_twice_gets_one_more_full_try():
     outline = asyncio.run(provider.generate_outline("Newton", "Child", 45))
     board = asyncio.run(provider.generate("Explain Newton's laws", "Child", 45, outline=outline))
     assert len(board.scenes) == 3  # the one failure did not sink the whole lesson
+
+
+# ---- the video keeps the length the user asked for -------------------------------------------------------------
+
+def test_scene_count_and_word_budget_follow_the_requested_length():
+    from app.services.lesson_generator import narration_budget, suggested_scene_count
+
+    assert [suggested_scene_count(s) for s in (10, 30, 60, 90, 120, 180)] == [2, 2, 3, 4, 6, 9]
+    ten = narration_budget(10, 2)  # a 10-second video: two scenes of about 4 s of speech each
+    assert ten["targetSeconds"] == 4 and ten["max"] <= 12
+    ninety = narration_budget(90, 4)  # a 90-second video: four scenes of about 21 s each
+    assert ninety["targetSeconds"] == 22 and 40 <= ninety["max"] <= 55
+    assert narration_budget(60, 1)["max"] > narration_budget(60, 3)["max"]  # fewer scenes -> more room per scene
+
+
+class WordyLLM(FakeLLM):
+    """A model that ignores the word limit and always writes a long narration."""
+
+    def __init__(self, obey_on_retry: bool = False):
+        super().__init__()
+        self.obey_on_retry, self.scene_calls, self.seen = obey_on_retry, 0, []
+
+    async def generate_structured(self, *, instructions, input_text, output_model):
+        if output_model.__name__ != "SceneContent":
+            return await super().generate_structured(instructions=instructions, input_text=input_text, output_model=output_model)
+        ctx = json.loads(input_text)
+        self.seen.append(ctx)
+        self.scene_calls += 1
+        words = ctx["narrationWords"]["max"] if self.obey_on_retry and "problem" in ctx else 80
+        narration = " ".join(["Gravity pulls everything down."] * 40).split()[:words]
+        return SceneContent(
+            narration=" ".join(narration), videoScript=" ".join(narration[:30]),
+            lesson=Lesson(template=ctx["thisScene"]["template"], headline="Why things fall"),
+        )
+
+
+def test_a_ten_second_video_is_about_ten_seconds_even_if_the_model_writes_too_much():
+    provider = LessonStoryboardGenerator(WordyLLM())
+    outline = asyncio.run(provider.generate_outline("Gravity", "Child", 10))
+    board = asyncio.run(provider.generate("Explain gravity to a child", "Child", 10, outline=outline))
+    from app.services.lesson_generator import narration_budget
+
+    limit = narration_budget(10, len(board.scenes))["max"]
+    assert all(len(s.narration.split()) <= limit for s in board.scenes)  # trimmed to the budget, never 80 words
+    assert all(len((s.videoScript or "").split()) <= min(32, limit) for s in board.scenes)
+    assert board.totalDuration <= 10 + len(board.scenes)  # at most about a second of player padding per scene
+
+
+def test_the_model_gets_the_limit_and_one_chance_to_obey_before_it_is_trimmed():
+    llm = WordyLLM(obey_on_retry=True)
+    provider = LessonStoryboardGenerator(llm)
+    outline = asyncio.run(provider.generate_outline("Gravity", "Child", 30))
+    asyncio.run(provider.generate("Explain gravity to a child", "Child", 30, outline=outline))
+    first = llm.seen[0]
+    assert first["narrationWords"]["max"] >= first["narrationWords"]["min"] > 0 and first["targetSeconds"] > 0
+    assert any("problem" in ctx and str(ctx["narrationWords"]["max"]) in ctx["problem"] for ctx in llm.seen)  # told what went wrong
+    assert llm.scene_calls == 2 * len(outline.scenes)  # exactly one extra try per scene, not more
+
+
+def test_a_longer_video_gets_longer_scenes_and_a_single_scene_rewrite_keeps_its_length():
+    from app.services.lesson_generator import narration_budget
+
+    short, long_ = narration_budget(30, 2), narration_budget(180, 9)
+    assert abs(short["targetSeconds"] - 14) <= 1 and abs(long_["targetSeconds"] - 19) <= 1
+    rewrite = narration_budget(12, 1)  # regenerate(): the scene keeps about its current duration
+    assert rewrite["targetSeconds"] in (11, 12)

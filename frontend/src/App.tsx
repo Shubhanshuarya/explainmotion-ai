@@ -1184,7 +1184,7 @@ export default function App() {
     <div className="x-app">
       <TopBar view={view} onView={setView} onNew={startNew} />
       <main className="x-main">{studioBody}</main>
-      <footer className="x-foot">ExplainMotion · turn any topic into a short video lesson</footer>
+      <footer className="x-foot">ExplainMotion AI · turn any topic into a short video</footer>
     </div>
   );
 }

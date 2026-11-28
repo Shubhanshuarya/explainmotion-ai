@@ -23,7 +23,7 @@ type Props = {
 
 const TABS: { id: Tab; label: string; icon: ReactNode; intro: string; tag?: string }[] = [
   { id: 'edit', label: 'Edit scenes', icon: <Pencil size={17} />, intro: 'Change what the narrator says or what appears on screen. For any scene you can also write a video script and generate its video. Changes save automatically.' },
-  { id: 'video', label: 'AI video', icon: <Film size={17} />, tag: 'paid', intro: 'Optional: make one animated video for the whole lesson with Gemini. It only runs when you click and confirm.' },
+  { id: 'video', label: 'AI video', icon: <Film size={17} />, tag: 'paid', intro: 'Optional: generate one animated video from your scenes with Gemini. It only runs when you click and confirm.' },
   { id: 'watch', label: 'Watch', icon: <Play size={17} />, intro: 'Play your scenes. Each scene explains one idea with a voice and captions.' },
   { id: 'quiz', label: 'Quiz', icon: <HelpCircle size={17} />, intro: 'Check what was learned with a few simple questions about these scenes.' },
 ];
@@ -44,18 +44,18 @@ export function LessonView({ board, tab, onTab, active, onSelectScene, onNew, on
           </div>
         </div>
         <div className="x-head-actions">
-          <button className="btn btn-ghost" onClick={onNew}><Plus size={16} /> New lesson</button>
+          <button className="btn btn-ghost" onClick={onNew}><Plus size={16} /> New video</button>
           <details className="x-more">
             <summary className="btn btn-ghost btn-icon" style={{ width: 42, height: 42 }} aria-label="More options"><EllipsisVertical size={17} /></summary>
             <div className="x-more-menu">
               <button onClick={onExportGif}><Download size={15} /> Download as GIF</button>
-              <button onClick={onCopyJson}><Copy size={15} /> Copy lesson data (JSON)</button>
+              <button onClick={onCopyJson}><Copy size={15} /> Copy video data (JSON)</button>
             </div>
           </details>
         </div>
       </div>
 
-      <div className="x-tabs" role="tablist" aria-label="Lesson sections">
+      <div className="x-tabs" role="tablist" aria-label="Video sections">
         {TABS.map((item) => (
           <button key={item.id} role="tab" className="x-tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)}>
             {item.icon}{item.label}{item.tag && <span className="tag">{item.tag}</span>}

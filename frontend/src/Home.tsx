@@ -137,7 +137,7 @@ export function Home({ source, onSource, audience, onAudience, duration, onDurat
       </div>
 
       {recent.length > 0 && (
-        <section className="x-recent" aria-label="Recent lessons">
+        <section className="x-recent" aria-label="Recent videos">
           <h2>Continue where you left off <button className="btn btn-ghost btn-sm" onClick={onSeeAll}>See all</button></h2>
           <div className="x-recent-grid">
             {recent.map((item) => (
