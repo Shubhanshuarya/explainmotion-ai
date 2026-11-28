@@ -6,8 +6,8 @@ from typing import cast
 
 from fastapi.testclient import TestClient
 import httpx
-from openai import AsyncOpenAI, RateLimitError
-from pydantic import BaseModel
+from openai import APIStatusError, AsyncOpenAI, RateLimitError
+from pydantic import BaseModel, ValidationError
 import pytest
 
 from app.core.config import Settings, settings
@@ -16,11 +16,18 @@ from app.main import app
 import app.providers.openai_llm as openai_module
 from app.providers.openai_llm import (
     OpenAILLM,
+    OpenAIAuthenticationError,
+    OpenAIServiceError,
     OpenAIQuotaError,
     OpenAIRateLimitError,
     OpenAIResponseError,
 )
-from app.schemas.storyboard import NarrationAudio, Scene, Storyboard, VisualAsset
+from app.schemas.storyboard import (
+    NarrationAudio,
+    Scene,
+    Storyboard,
+    VisualAsset,
+)
 from app.services.storyboard_generator import StoryboardGenerator
 from app.services.narration_audio_generator import NarrationAudioGenerator
 from app.services.visual_asset_generator import VisualAssetGenerator
@@ -41,7 +48,17 @@ def _storyboard(title: str = "Source-specific explanation") -> Storyboard:
                 narration=f"Scene {index} explains a distinct source-grounded step.",
                 visualPrompt=f"Scene {index} uses a source-specific composition.",
             )
-            for index, stage in enumerate(STORYBOARD_STAGES, start=1)
+            for index, stage in enumerate(
+                (
+                    "Understand the goal",
+                    "Plan the execution",
+                    "Build the visual",
+                    "Animate the sequence",
+                    "Evaluate the result",
+                    "Refine the video",
+                ),
+                start=1,
+            )
         ],
     )
 
@@ -70,6 +87,56 @@ class FakeClient:
         error: Exception | None = None,
     ):
         self.responses = FakeResponses(parsed_output, error)
+
+
+def test_openai_structured_output_retries_validation_error():
+    validation_error: ValidationError | None = None
+    try:
+        Scene(
+            id="invalid",
+            order=1,
+            title="Invalid",
+            narration="Invalid.",
+            visualPrompt="Invalid.",
+            elements=[
+                {"id": "duplicate", "type": "component", "label": "One"},
+                {"id": "duplicate", "type": "component", "label": "Two"},
+            ],
+        )
+    except ValidationError as exc:
+        validation_error = exc
+    else:
+        pytest.fail("Expected scene connection validation to fail")
+
+    expected = _storyboard()
+
+    class RetryResponses:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        async def parse(self, **kwargs: object) -> SimpleNamespace:
+            self.calls.append(kwargs)
+            if len(self.calls) == 1:
+                raise validation_error
+            return SimpleNamespace(output_parsed=expected)
+
+    class RetryClient:
+        def __init__(self) -> None:
+            self.responses = RetryResponses()
+
+    llm = OpenAILLM(client=cast(AsyncOpenAI, RetryClient()))
+
+    actual = asyncio.run(
+        llm.generate_structured(
+            instructions="Create a valid storyboard.",
+            input_text="{}",
+            output_model=Storyboard,
+        )
+    )
+
+    assert actual == expected
+    assert len(llm.client.responses.calls) == 2
+    assert "sourceId and targetId" in llm.client.responses.calls[1]["instructions"]
 
 
 class FakeVisualAssets:
@@ -174,13 +241,13 @@ def test_storyboard_generator_sends_distinct_source_inputs_to_model():
     assert first_input["sourceText"] != second_input["sourceText"]
     assert first_input["audience"] != second_input["audience"]
     instructions = str(client.responses.calls[0]["instructions"])
-    assert "exactly five scenes" in instructions
-    assert all(stage in instructions for stage in STORYBOARD_STAGES)
+    assert "do not default to exactly five" in instructions
+    assert "Understand the user's goal" in instructions
 
 
-def test_storyboard_generator_rejects_output_without_five_ordered_stages():
+def test_storyboard_generator_rejects_output_without_sequential_scene_order():
     invalid_storyboard = _storyboard()
-    invalid_storyboard.scenes[2].title = "An out-of-order stage"
+    invalid_storyboard.scenes[2].order = 99
     client = FakeClient(invalid_storyboard)
     generator = StoryboardGenerator(
         llm=OpenAILLM(client=cast(AsyncOpenAI, client)),
@@ -188,7 +255,7 @@ def test_storyboard_generator_rejects_output_without_five_ordered_stages():
         narration_audio=cast(NarrationAudioGenerator, FakeNarrationAudio()),
     )
 
-    with pytest.raises(OpenAIResponseError, match="five required stages in order"):
+    with pytest.raises(OpenAIResponseError, match="sequential order"):
         asyncio.run(generator.generate("A source with enough details.", "Readers", 60))
 
 
@@ -284,6 +351,50 @@ def test_openai_llm_distinguishes_exhausted_quota_from_throttling():
         )
 
 
+def test_openai_llm_maps_authentication_status():
+    response = httpx.Response(
+        401,
+        request=httpx.Request("POST", "https://api.openai.com/v1/responses"),
+    )
+    error = APIStatusError(
+        "Invalid API key",
+        response=response,
+        body={"error": {"code": "invalid_api_key"}},
+    )
+    llm = OpenAILLM(client=cast(AsyncOpenAI, FakeClient(None, error)))
+
+    with pytest.raises(OpenAIAuthenticationError, match="API key"):
+        asyncio.run(
+            llm.generate_structured(
+                instructions="Generate a storyboard.",
+                input_text="{}",
+                output_model=Storyboard,
+            )
+        )
+
+
+def test_openai_llm_maps_upstream_status_as_service_error():
+    response = httpx.Response(
+        502,
+        request=httpx.Request("POST", "https://api.openai.com/v1/responses"),
+    )
+    error = APIStatusError(
+        "Bad gateway",
+        response=response,
+        body={"error": {"code": "server_error"}},
+    )
+    llm = OpenAILLM(client=cast(AsyncOpenAI, FakeClient(None, error)))
+
+    with pytest.raises(OpenAIServiceError, match="temporarily unavailable"):
+        asyncio.run(
+            llm.generate_structured(
+                instructions="Generate a storyboard.",
+                input_text="{}",
+                output_model=Storyboard,
+            )
+        )
+
+
 def test_openai_client_uses_configured_timeout_and_retries(monkeypatch):
     observed: dict[str, object] = {}
 
@@ -303,7 +414,7 @@ def test_openai_client_uses_configured_timeout_and_retries(monkeypatch):
     assert observed["max_retries"] == 4
 
 
-def test_openai_provider_failure_does_not_fall_back_to_demo(monkeypatch):
+def test_openai_missing_key_falls_back_to_demo(monkeypatch):
     monkeypatch.setattr(settings, "ai_provider", "openai")
     monkeypatch.setattr(settings, "llm_api_key", "")
 
@@ -316,8 +427,8 @@ def test_openai_provider_failure_does_not_fall_back_to_demo(monkeypatch):
         },
     )
 
-    assert response.status_code == 503
-    assert response.json()["detail"] == "The OpenAI provider is not configured."
+    assert response.status_code == 200
+    assert response.json()["id"].startswith("demo-")
 
 
 def test_openai_rate_limit_is_returned_as_http_429(monkeypatch):

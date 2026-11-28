@@ -6,30 +6,35 @@ from app.providers.base import StoryboardProvider
 from app.providers.openai_llm import OpenAILLM, OpenAIResponseError
 from app.providers.openai_speech import OpenAISpeechProvider
 from app.core.config import settings
-from app.core.storyboard_stages import STORYBOARD_STAGES
 from app.schemas.storyboard import NarrationAudio, NarrationVoiceOptions, Scene, Storyboard
 from app.services.narration_audio_generator import NarrationAudioGenerator
 from app.services.visual_asset_generator import VisualAssetError, VisualAssetGenerator
 from app.services.visual_composer import compose_scene
+from app.services.scene_decomposition import SceneDecompositionService
+from app.services.motion_planner import MotionPlanner
 
 logger = logging.getLogger(__name__)
 
-_STORYBOARD_INSTRUCTIONS = """You are an expert explainer-video director. Create a source-grounded storyboard that teaches the supplied subject to the specified audience.
+_STORYBOARD_INSTRUCTIONS = """You are an expert explainer-video and animation director. Create a source-grounded storyboard that teaches the supplied subject to the specified audience.
 
-Create exactly five scenes, one for each stage below, in this exact order. Use the exact stage text as each scene title:
-1. Understanding the user's goal
-2. Planning the execution steps
-3. Selecting and calling tools
-4. Evaluating the results
-5. Delivering the final response
+Use this creation guideline as the thinking process, not as a requirement for five scenes:
+1. Understand the user's goal
+2. Plan the execution steps
+3. Select and call the relevant tools
+4. Evaluate the results
+5. Deliver the final response
 
-Keep the stage titles fixed, but ground each scene's explanation, visual plan, labels, and connections in the particular source text. Identify its actual entities, steps, decisions, inputs, outputs, and relationships. Do not reuse a generic payment, cloud, AI, or process template unless that subject and those details are present in the source. Different source subjects must still result in meaningfully different visual types, element labels, narration, and connections. When a stage's title implies a detail not specified by the source, do not invent it; explain the relevant source-grounded concept without asserting unsupported tools or actions.
+Determine a natural scene count from the source complexity and requested duration. Create enough scenes to explain the subject clearly, preferably at least three, and do not default to exactly five. Give every scene a descriptive source-specific title and let the five guideline items inform its underlying explanation and production choices. A scene may cover one or more guideline items when that is the clearest structure.
 
-Each scene must add a distinct idea. Choose a visualType that best fits that scene: process-flow, architecture, data-flow, timeline, comparison, or sequence-diagram. Use 2 to 6 scene elements and source-grounded connections. Set scene order to 1 through 5 to match the stage sequence. Every connection endpoint must reference an element in the same scene. Place elements inside the 0-100 frame without overlap. Add concise annotations or highlights only where they clarify an important relationship. Narration should explain the visible elements in their displayed order.
+Identify actual entities, steps, decisions, inputs, outputs, relationships, and outcomes from the source. Do not reuse a generic template unless the source supports it. Different subjects must produce meaningfully different scene titles, visual types, element labels, narration, and connections.
 
-Use concise natural spoken narration. Vary scene-specific visual compositions and use supported animations. Use loop=true only for pulse or flow. Do not invent details missing from the source. Set totalDuration to the requested duration, distributing it across the five scenes. Set visualAsset to null, imageGenerationStatus to pending, and imageGenerationError to null; the backend creates the image asset."""
+Each scene must add a distinct idea. Choose a visualType that best fits that scene: process-flow, architecture, data-flow, timeline, comparison, sequence-diagram, user-flow, or summary. Use 2 to 6 scene elements and source-grounded connections. Set scene order to sequential values starting at 1. Every connection endpoint must reference an element in the same scene by exact matching id. Never invent a connection endpoint ID that is absent from that scene's elements. Place elements inside the 0-100 frame without overlap. Add concise annotations or highlights only where they clarify an important relationship. Narration should explain the visible elements in their displayed order.
 
-_SCENE_INSTRUCTIONS = """Regenerate exactly one storyboard scene using only the supplied source text. Return a scene with the same id, order, and title; the title identifies its assigned stage in the five-stage plan. Make its structure and visual plan specific to the source rather than applying a generic template. Use a fitting visualType from process-flow, architecture, data-flow, timeline, comparison, or sequence-diagram. Every connection endpoint must reference an existing scene element; keep positions between 0 and 100 and narration aligned with visible labels. Add concise annotations or highlights only when they clarify the scene.
+Build the video with purposeful motion: stagger element entrances, animate connections to reveal sequence or flow, highlight the key idea, and use an entrance transition for each scene. Scene transitions apply to the entire canvas and MUST use only fade-in or slide-in; never use fade-out, slide-out, or zoom-out for a scene transition. Use concise natural spoken narration. Use only these legacy scene animation values: fade-in, slide-in, or highlight. Motion instruction types must be fade-in, fade-out, slide-in, slide-out, scale-in, zoom-in, zoom-out, character-move, arrow-move, path-draw, highlight, emphasis, pulse, bounce, float, reveal, rotate, follow-path, or flow. loop=true is only for pulse or flow. Do not invent details missing from the source. Set totalDuration to the requested duration and distribute it naturally across the scene count. Set visualAsset and motionPlan to null, imageGenerationStatus to pending, and imageGenerationError to null; the backend creates the image asset and plans deterministic motion in a later stage.
+
+When visual separation is supported, populate foregroundLayers with source-grounded objects. Give each layer a stable id, zIndex, optional position, and only purposeful animations. Camera and animation startTime/endTime must be relative to the scene, from 0 through that scene's duration. audioStart/audioEnd and subtitles use storyboard-wide master-timeline offsets. Never make scene 2 audioStart depend on that scene's duration as if it were scene-relative."""
+
+_SCENE_INSTRUCTIONS = """Regenerate exactly one storyboard scene using only the supplied source text. Preserve the same id, order, and title unless the user's instruction explicitly asks to improve the title. Make its structure and visual plan specific to the source rather than applying a generic template. Use a fitting visualType from process-flow, architecture, data-flow, timeline, comparison, sequence-diagram, user-flow, or summary. Every connection endpoint must reference an existing scene element; keep positions between 0 and 100 and narration aligned with visible labels. Add purposeful motion and concise annotations or highlights only when they clarify the scene. Update camera timing, foregroundLayers, and subtitles only when they remain meaningfully aligned with the narration. Set motionPlan to null; the separate animation-planning stage creates it.
 
 For narration_only, change only narration. For visual_only, preserve narration and semantic element labels. Use only supported animations; loop=true is only for pulse or flow. Do not add unsupported facts. Set visualAsset to null, imageGenerationStatus to pending, and imageGenerationError to null; the backend creates the image asset."""
 
@@ -47,6 +52,8 @@ class StoryboardGenerator(StoryboardProvider):
             OpenAISpeechProvider(self.llm.client)
         )
         self._image_semaphore = asyncio.Semaphore(2)
+        self._decomposition = SceneDecompositionService()
+        self.motion_planner = MotionPlanner(self.llm)
 
     async def generate(
         self, source_text: str, audience: str, duration: int
@@ -64,8 +71,11 @@ class StoryboardGenerator(StoryboardProvider):
             input_text=prompt,
             output_model=Storyboard,
         )
-        self._validate_storyboard_stages(storyboard)
-        storyboard.scenes = [compose_scene(scene) for scene in storyboard.scenes]
+        self._validate_storyboard(storyboard)
+        storyboard.scenes = [
+            self._decomposition.decompose(compose_scene(scene))
+            for scene in storyboard.scenes
+        ]
         await asyncio.gather(
             asyncio.gather(
                 *(self._generate_scene_asset(scene) for scene in storyboard.scenes)
@@ -77,13 +87,12 @@ class StoryboardGenerator(StoryboardProvider):
         return storyboard
 
     @staticmethod
-    def _validate_storyboard_stages(storyboard: Storyboard) -> None:
-        actual_titles = tuple(scene.title for scene in storyboard.scenes)
+    def _validate_storyboard(storyboard: Storyboard) -> None:
         actual_orders = tuple(scene.order for scene in storyboard.scenes)
-        expected_orders = tuple(range(1, len(STORYBOARD_STAGES) + 1))
-        if actual_titles != STORYBOARD_STAGES or actual_orders != expected_orders:
+        expected_orders = tuple(range(1, len(storyboard.scenes) + 1))
+        if actual_orders != expected_orders:
             raise OpenAIResponseError(
-                "The generated storyboard must contain the five required stages in order."
+                "The generated storyboard scenes must use sequential order values starting at 1."
             )
 
     async def regenerate(
@@ -141,6 +150,10 @@ class StoryboardGenerator(StoryboardProvider):
 
     def narration_voice_options(self) -> NarrationVoiceOptions:
         return self.narration_audio.voice_options()
+
+    async def plan_motion(self, scene: Scene) -> Scene:
+        await self.motion_planner.plan_scene(scene)
+        return scene
 
     async def regenerate_narration(self, scene: Scene, voice_id: str) -> Scene:
         updated = scene.model_copy(deep=True)

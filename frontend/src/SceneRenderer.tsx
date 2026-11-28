@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import gsap from 'gsap';
 import type { AnimationInstruction, ElementRole, Scene, SceneElement, ScenePosition } from './types';
 import { getAssetUrl } from './api';
 import { getNarrationWordTimings } from './narrationTiming';
@@ -17,6 +18,7 @@ import { selectVisualComposition, type VisualComposition } from './visualComposi
 import {
   AnimationRegistry,
   getTimelineProgress,
+  getSceneTransition,
   SceneTransitionManager,
   type AnimationTarget,
 } from './animationEngine';
@@ -106,6 +108,7 @@ function useMotion<T extends AnimationTarget>(
   instructions: AnimationInstruction[],
   runId: number,
   playing: boolean,
+  elapsedMilliseconds: number,
   reducedMotion: boolean,
 ) {
   const transitionManager = useContext(SceneAnimationContext);
@@ -117,8 +120,23 @@ function useMotion<T extends AnimationTarget>(
     if (!target) return;
     const animationRegistry = new AnimationRegistry(target, instructions, reducedMotion);
     registry.current = animationRegistry;
+    const hasGsapMotion = instructions.some((instruction) =>
+      ['float', 'bounce', 'character-move'].includes(instruction.type)
+    );
+    let gsapAnimation: gsap.core.Tween | null = null;
+    if (!reducedMotion && hasGsapMotion) {
+      gsapAnimation = gsap.to(targetRef.current as unknown as Element, {
+        y: instructions.some((instruction) => instruction.type === 'bounce') ? -12 : -6,
+        duration: 0.8,
+        repeat: instructions.some((instruction) => instruction.loop) ? -1 : 1,
+        yoyo: true,
+        ease: 'sine.inOut',
+      });
+    }
     const unregister = transitionManager?.register(() => animationRegistry.dispose());
     return () => {
+      if (gsapAnimation) gsapAnimation.kill();
+      gsap.killTweensOf(target);
       unregister?.();
       animationRegistry.dispose();
       if (registry.current === animationRegistry) registry.current = null;
@@ -129,6 +147,10 @@ function useMotion<T extends AnimationTarget>(
     if (playing) registry.current?.play();
     else registry.current?.pause();
   }, [instructionKey, playing, reducedMotion, runId]);
+
+  useEffect(() => {
+    registry.current?.seek(elapsedMilliseconds);
+  }, [elapsedMilliseconds, instructionKey, runId]);
 }
 
 function MotionDiv({
@@ -137,6 +159,7 @@ function MotionDiv({
   instructions,
   style,
   playing,
+  elapsedMilliseconds,
   reducedMotion,
   runId,
 }: {
@@ -145,11 +168,12 @@ function MotionDiv({
   instructions: AnimationInstruction[];
   style?: CSSProperties;
   playing: boolean;
+  elapsedMilliseconds: number;
   reducedMotion: boolean;
   runId: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useMotion(ref, instructions, runId, playing, reducedMotion);
+  useMotion(ref, instructions, runId, playing, elapsedMilliseconds, reducedMotion);
   return <div ref={ref} className={className} style={style}>{children}</div>;
 }
 
@@ -161,6 +185,7 @@ function MotionPath({
   className,
   strokeWidth = 2,
   playing,
+  elapsedMilliseconds,
   reducedMotion,
   runId,
 }: {
@@ -171,11 +196,12 @@ function MotionPath({
   className?: string;
   strokeWidth?: number;
   playing: boolean;
+  elapsedMilliseconds: number;
   reducedMotion: boolean;
   runId: number;
 }) {
   const ref = useRef<SVGPathElement>(null);
-  useMotion(ref, instructions, runId, playing, reducedMotion);
+  useMotion(ref, instructions, runId, playing, elapsedMilliseconds, reducedMotion);
   return (
     <path
       ref={ref}
@@ -195,12 +221,14 @@ function SceneNode({
   element,
   position,
   playing,
+  elapsedMilliseconds,
   reducedMotion,
   runId,
 }: {
   element: SceneElement;
   position?: ScenePosition;
   playing: boolean;
+  elapsedMilliseconds: number;
   reducedMotion: boolean;
   runId: number;
 }) {
@@ -216,6 +244,7 @@ function SceneNode({
         className={`visual-node visual-node--${element.role || 'component'}`}
         instructions={element.animations}
         playing={playing}
+        elapsedMilliseconds={elapsedMilliseconds}
         reducedMotion={reducedMotion}
         runId={runId}
       >
@@ -324,6 +353,35 @@ export default function SceneRenderer({
     || scene.visualAsset !== null
     || scene.annotations.length > 0;
   const arrowheadId = `arrowhead-${scene.id}`;
+  const sceneTransition = getSceneTransition(scene);
+  const cameraInstruction = scene.camera;
+  const cameraElapsed = Math.max(0, elapsedMilliseconds);
+  const cameraDuration = cameraInstruction?.endTime != null
+    ? Math.max(1, (cameraInstruction.endTime - cameraInstruction.startTime) * 1000)
+    : durationMilliseconds;
+  const cameraStart = (cameraInstruction?.startTime || 0) * 1000;
+  const cameraProgress = cameraInstruction && cameraInstruction.effect !== 'none'
+    ? Math.max(0, Math.min(1, (cameraElapsed - cameraStart) / cameraDuration))
+    : 0;
+  const cameraScale = cameraInstruction
+    ? cameraInstruction.startScale + (cameraInstruction.endScale - cameraInstruction.startScale) * cameraProgress
+    : 1;
+  const cameraDirection = cameraInstruction?.direction || 'none';
+  const cameraPan = cameraInstruction?.effect === 'pan'
+    ? {
+        left: [-18 * cameraProgress, 0],
+        right: [18 * cameraProgress, 0],
+        up: [0, -18 * cameraProgress],
+        down: [0, 18 * cameraProgress],
+        none: [0, 0],
+      }[cameraDirection]
+    : [0, 0];
+  const cameraStyle: CSSProperties = cameraInstruction?.effect === 'none'
+    ? {}
+    : {
+        transform: `scale(${cameraScale}) translate3d(${cameraPan[0]}px, ${cameraPan[1]}px, 0)`,
+        transformOrigin: '50% 50%',
+      };
   const imageStatusText = scene.imageGenerationStatus === 'ready'
     ? 'Illustration ready'
     : scene.imageGenerationStatus === 'pending'
@@ -346,8 +404,10 @@ export default function SceneRenderer({
     <SceneAnimationContext.Provider value={transitionManager}>
     <MotionDiv
       className="canvas scene-canvas"
-      instructions={[scene.transition]}
+      instructions={[sceneTransition]}
+      style={cameraStyle}
       playing={playing}
+      elapsedMilliseconds={elapsedMilliseconds}
       reducedMotion={reducedMotion}
       runId={runId}
     >
@@ -361,12 +421,35 @@ export default function SceneRenderer({
               className="visual-image-layer"
               instructions={scene.visualAsset.animations}
               playing={playing}
+              elapsedMilliseconds={elapsedMilliseconds}
               reducedMotion={reducedMotion}
               runId={runId}
             >
               <img src={getAssetUrl(scene.visualAsset.url)} alt="" />
             </MotionDiv>
           )}
+          {(scene.foregroundLayers || []).map((layer) => (
+            <MotionDiv
+              key={layer.id}
+              className={`foreground-layer foreground-layer--${layer.type}`}
+              instructions={layer.animations}
+              style={layer.position ? {
+                left: `${layer.position.x}%`,
+                top: `${layer.position.y}%`,
+                zIndex: layer.zIndex,
+              } : { zIndex: layer.zIndex }}
+              playing={playing}
+              elapsedMilliseconds={elapsedMilliseconds}
+              reducedMotion={reducedMotion}
+              runId={runId}
+            >
+              {layer.asset ? (
+                <img src={getAssetUrl(layer.asset)} alt="" />
+              ) : (
+                <span aria-hidden="true" />
+              )}
+            </MotionDiv>
+          ))}
           <svg className="visual-connectors" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
             <defs>
               <marker id={arrowheadId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -408,6 +491,7 @@ export default function SceneRenderer({
                     markerId={arrowheadId}
                     label={connection.label || 'Scene connection'}
                     playing={playing}
+                    elapsedMilliseconds={elapsedMilliseconds}
                     reducedMotion={reducedMotion}
                     runId={runId}
                   />
@@ -420,6 +504,7 @@ export default function SceneRenderer({
                         label={`${connection.label || 'Scene connection'} flow`}
                         strokeWidth={3.5}
                         playing={playing}
+                        elapsedMilliseconds={elapsedMilliseconds}
                         reducedMotion={reducedMotion}
                         runId={runId}
                       />
@@ -451,6 +536,7 @@ export default function SceneRenderer({
               element={element}
               position={element.position || positions[index]}
               playing={playing}
+              elapsedMilliseconds={elapsedMilliseconds}
               reducedMotion={reducedMotion}
               runId={runId}
             />
@@ -462,6 +548,7 @@ export default function SceneRenderer({
               style={{ left: `${annotation.position.x}%`, top: `${annotation.position.y}%` }}
               instructions={annotation.animations}
               playing={playing}
+              elapsedMilliseconds={elapsedMilliseconds}
               reducedMotion={reducedMotion}
               runId={runId}
             >
@@ -495,6 +582,7 @@ export default function SceneRenderer({
                         markerId={arrowheadId}
                         label={element.label || 'Animated connector'}
                         playing={playing}
+                        elapsedMilliseconds={elapsedMilliseconds}
                         reducedMotion={reducedMotion}
                         runId={runId}
                       />
@@ -507,6 +595,7 @@ export default function SceneRenderer({
                             label={`${element.label || 'Animated connector'} flow`}
                             strokeWidth={3.5}
                             playing={playing}
+                            elapsedMilliseconds={elapsedMilliseconds}
                             reducedMotion={reducedMotion}
                             runId={runId}
                           />
@@ -528,6 +617,7 @@ export default function SceneRenderer({
                 key={element.id}
                 element={element}
                 playing={playing}
+                elapsedMilliseconds={elapsedMilliseconds}
                 reducedMotion={reducedMotion}
                 runId={runId}
               />

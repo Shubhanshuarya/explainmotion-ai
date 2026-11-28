@@ -24,14 +24,26 @@ import {
   regenerate,
   regenerateNarration as requestNarrationRegeneration,
   regenerateVisual,
+  exportStoryboard,
 } from './api';
-import SceneRenderer from './SceneRenderer';
+import { Player, type PlayerRef } from '@remotion/player';
+import {
+  getSceneStartFrame,
+  getStoryboardDurationInFrames,
+  REMOTION_FPS,
+  REMOTION_HEIGHT,
+  REMOTION_WIDTH,
+  RemotionStoryboard,
+} from './RemotionStoryboard';
 import { estimateNarrationDurationMilliseconds } from './narrationTiming';
 import { getSceneAnimationDuration, SceneTransitionManager } from './animationEngine';
 import { PlaybackController } from './playbackController';
 import { synchronizeAudioPlayback } from './audioPlayback';
 import type {
   AnimationInstruction,
+  CameraInstruction,
+  CharacterExpression,
+  GestureEffect,
   NarrationVoice,
   Scene,
   SceneAnnotation,
@@ -79,6 +91,7 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [animationRun, setAnimationRun] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [speechRate, setSpeechRate] = useState(0.95);
   const [speechVoices, setSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -92,6 +105,7 @@ export default function App() {
   const [speechError, setSpeechError] = useState('');
   const elapsedRef = useRef(0);
   const playbackController = useRef(new PlaybackController());
+  const remotionPlayer = useRef<PlayerRef>(null);
   const sceneTransitionManager = useRef(new SceneTransitionManager());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speechRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -99,6 +113,14 @@ export default function App() {
   const speechSupported = typeof window !== 'undefined'
     && 'speechSynthesis' in window
     && typeof SpeechSynthesisUtterance !== 'undefined';
+
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updatePreference = () => setReducedMotion(preference.matches);
+    updatePreference();
+    preference.addEventListener('change', updatePreference);
+    return () => preference.removeEventListener('change', updatePreference);
+  }, []);
 
   const active = useMemo(
     () => board?.scenes.find((scene) => scene.id === selected) || board?.scenes[0] || null,
@@ -111,6 +133,21 @@ export default function App() {
   const activePlaybackDuration = active
     ? getScenePlaybackDuration(active, speechSupported, speechRate)
     : 0;
+  const storyboardFrameCount = board ? getStoryboardDurationInFrames(board) : 1;
+
+  useEffect(() => {
+    if (!board || !active) return;
+    const sceneStart = getSceneStartFrame(board, active.id);
+    const sceneFrames = Math.max(
+      1,
+      Math.ceil(Math.max(active.duration, active.narrationAudio?.audioDuration || 0) * REMOTION_FPS),
+    );
+    const localFrame = Math.min(
+      sceneFrames - 1,
+      Math.floor((elapsed / 1000) * REMOTION_FPS),
+    );
+    remotionPlayer.current?.seekTo(sceneStart + localFrame);
+  }, [active, board, elapsed]);
 
   useEffect(() => () => sceneTransitionManager.current.dispose(), []);
 
@@ -302,6 +339,25 @@ export default function App() {
       shouldPlay,
       getScenePlaybackDuration(targetScene, speechSupported, speechRate),
     );
+  }
+
+  async function downloadExport(format: 'mp4' | 'gif') {
+    if (!board) return;
+    setBusy(true);
+    setError('');
+    try {
+      const blob = await exportStoryboard(board, format);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `explainmotion.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Video export failed.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function create() {
@@ -571,6 +627,16 @@ export default function App() {
         </div>
         <div className="top-right">
           <span className="status-dot" /> Hackathon workspace
+          {board && (
+            <>
+              <button className="export" disabled={busy} onClick={() => downloadExport('mp4')}>
+                <Download size={15} /> Export MP4
+              </button>
+              <button className="export" disabled={busy} onClick={() => downloadExport('gif')}>
+                <Download size={15} /> Export GIF
+              </button>
+            </>
+          )}
           <button className="export" onClick={() => board && navigator.clipboard.writeText(JSON.stringify(board, null, 2))}>
             <Download size={15} /> Copy storyboard JSON
           </button>
@@ -720,6 +786,186 @@ export default function App() {
                         <label>DURATION (SECONDS)</label>
                         <input type="number" min={2} max={60} value={active.duration} onChange={(event) => patchScene({ duration: Number(event.target.value) })} />
                       </div>
+                      <div className="motion-editor">
+                        <label>CAMERA MOVEMENT</label>
+                        <select
+                          value={active.camera?.effect || 'none'}
+                          onChange={(event) => patchScene({
+                            camera: {
+                              effect: event.target.value as CameraInstruction['effect'],
+                              startTime: active.camera?.startTime || 0,
+                              endTime: active.camera?.endTime ?? active.duration,
+                              startScale: active.camera?.startScale || 1,
+                              endScale: active.camera?.endScale || 1.12,
+                              direction: active.camera?.direction || 'none',
+                              targetObjectId: active.camera?.targetObjectId || null,
+                            },
+                          })}
+                        >
+                          <option value="none">None</option>
+                          <option value="zoom-in">Zoom in</option>
+                          <option value="zoom-out">Zoom out</option>
+                          <option value="pan">Pan</option>
+                          <option value="follow-object">Follow object</option>
+                        </select>
+                        <label>CAMERA END SCALE</label>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={3}
+                          step={0.05}
+                          value={active.camera?.endScale || 1}
+                          onChange={(event) => patchScene({
+                            camera: { ...(active.camera || {
+                              effect: 'none',
+                              startTime: 0,
+                              endTime: active.duration,
+                              startScale: 1,
+                              endScale: 1,
+                              direction: 'none',
+                              targetObjectId: null,
+                            }), endScale: Number(event.target.value) },
+                          })}
+                        />
+                        <label>CHARACTER</label>
+                        <div className="keyframe-row">
+                          <select
+                            value={active.characterAnimation?.gesture || 'none'}
+                            onChange={(event) => patchScene({
+                              characterAnimation: {
+                                ...(active.characterAnimation || {
+                                  gesture: 'none',
+                                  expression: 'neutral',
+                                  lipSync: false,
+                                  startTime: 0,
+                                  endTime: active.duration,
+                                  visemes: [],
+                                }),
+                                gesture: event.target.value as GestureEffect,
+                              },
+                            })}
+                          >
+                            {['none','wave','point','nod','shrug','count','emphasize'].map((gesture) => (
+                              <option key={gesture} value={gesture}>{gesture}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={active.characterAnimation?.expression || 'neutral'}
+                            onChange={(event) => patchScene({
+                              characterAnimation: {
+                                ...(active.characterAnimation || {
+                                  gesture: 'none',
+                                  lipSync: false,
+                                  startTime: 0,
+                                  endTime: active.duration,
+                                  visemes: [],
+                                }),
+                                expression: event.target.value as CharacterExpression,
+                              },
+                            })}
+                          >
+                            {['neutral','happy','focused','surprised','concerned'].map((expression) => (
+                              <option key={expression} value={expression}>{expression}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <label>ELEMENT KEYFRAME</label>
+                        {active.elements.map((element) => (
+                          <div className="keyframe-row" key={element.id}>
+                            <span>{element.label}</span>
+                            <select
+                              value={element.animations[0]?.type || 'fade-in'}
+                              onChange={(event) => patchScene({
+                                elements: active.elements.map((item) => item.id === element.id
+                                  ? {
+                                    ...item,
+                                    animations: [{
+                                      ...(item.animations[0] || newSceneMotion),
+                                      type: event.target.value as AnimationInstruction['type'],
+                                    }, ...item.animations.slice(1)],
+                                  }
+                                  : item),
+                              })}
+                            >
+                              {['fade-in','slide-in','scale-in','pulse','bounce','float','reveal','rotate','follow-path','highlight','emphasis','flow'].map((effect) => (
+                                <option key={effect} value={effect}>{effect}</option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              max={30000}
+                              value={element.animations[0]?.duration || 500}
+                              onChange={(event) => patchScene({
+                                elements: active.elements.map((item) => item.id === element.id
+                                  ? {
+                                    ...item,
+                                    animations: [{
+                                      ...(item.animations[0] || newSceneMotion),
+                                      duration: Number(event.target.value),
+                                    }, ...item.animations.slice(1)],
+                                  }
+                                  : item),
+                              })}
+                              aria-label={`${element.label} keyframe duration`}
+                            />
+                          </div>
+                        ))}
+                        <label>SUBTITLES</label>
+                        {(active.subtitles || []).map((subtitle, index) => (
+                          <div className="subtitle-row" key={`${subtitle.startTime}-${index}`}>
+                            <input
+                              value={subtitle.text}
+                              onChange={(event) => patchScene({
+                                subtitles: (active.subtitles || []).map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, text: event.target.value } : item
+                                ),
+                              })}
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={subtitle.startTime}
+                              onChange={(event) => patchScene({
+                                subtitles: (active.subtitles || []).map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, startTime: Number(event.target.value) } : item
+                                ),
+                              })}
+                              aria-label={`Subtitle ${index + 1} start`}
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={subtitle.endTime}
+                              onChange={(event) => patchScene({
+                                subtitles: (active.subtitles || []).map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, endTime: Number(event.target.value) } : item
+                                ),
+                              })}
+                              aria-label={`Subtitle ${index + 1} end`}
+                            />
+                          </div>
+                        ))}
+                        {(active.foregroundLayers || []).map((layer) => (
+                          <div className="layer-row" key={layer.id}>
+                            <span>{layer.id}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={20}
+                              value={layer.zIndex}
+                              onChange={(event) => patchScene({
+                                foregroundLayers: (active.foregroundLayers || []).map((item) =>
+                                  item.id === layer.id
+                                    ? { ...item, zIndex: Number(event.target.value) }
+                                    : item
+                                ),
+                              })}
+                              aria-label={`${layer.id} layer z-index`}
+                            />
+                          </div>
+                        ))}
+                      </div>
                       <div className="regen">
                         <div className="regen-title"><RefreshCw size={14} /> REGENERATE THIS SCENE</div>
                         <select value={mode} onChange={(event) => setMode(event.target.value)}>
@@ -756,16 +1002,24 @@ export default function App() {
                   </div>
                   {active && (
                     <>
-                      <SceneRenderer
-                        key={active.id}
-                        scene={active}
-                        playing={playing}
-                        runId={animationRun}
-                        elapsedMilliseconds={elapsed}
-                        durationMilliseconds={activePlaybackDuration}
-                        spokenCharacterIndex={speechCharacterIndex}
-                        transitionManager={sceneTransitionManager.current}
-                      />
+                      <div className="remotion-preview">
+                        <b>Deterministic Remotion preview</b>
+                        <Player
+                          ref={remotionPlayer}
+                          key={board.id}
+                          component={RemotionStoryboard}
+                          inputProps={{
+                            storyboard: board,
+                            assetBaseUrl: getAssetUrl('/'),
+                            reducedMotion,
+                          }}
+                          durationInFrames={storyboardFrameCount}
+                          compositionWidth={REMOTION_WIDTH}
+                          compositionHeight={REMOTION_HEIGHT}
+                          fps={REMOTION_FPS}
+                          style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: 10 }}
+                        />
+                      </div>
                       <div className="playback">
                         <div className="playback-controls">
                           <button aria-label="Previous scene" title="Previous scene" disabled={activeIndex <= 0} onClick={() => navigateScene(-1)}>
@@ -910,6 +1164,70 @@ export default function App() {
                       {!speechSupported && (
                         <p className="voice-message">Browser speech is unavailable; captions remain enabled.</p>
                       )}
+                      <div className="timeline-editor" aria-label="Story timeline editor">
+                        <div className="timeline-head">
+                          <b>Timeline</b>
+                          <span>{formatTime(storyboardDuration)}</span>
+                        </div>
+                        <div className="timeline-track timeline-track--scenes">
+                          <span className="timeline-track-label">Scenes</span>
+                          <div className="timeline-lane">
+                            {board.scenes.map((scene) => (
+                              <button
+                                key={scene.id}
+                                className={`timeline-block ${scene.id === active.id ? 'selected' : ''}`}
+                                style={{ width: `${Math.max(12, scene.duration / Math.max(board.totalDuration, 1) * 100)}%` }}
+                                onClick={() => selectScene(scene.id)}
+                                title={scene.title}
+                              >
+                                {scene.order}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="timeline-track">
+                          <span className="timeline-track-label">Audio</span>
+                          <div className="timeline-lane">
+                            <span className="timeline-audio" style={{ width: `${Math.min(100, activePlaybackDuration / Math.max(storyboardDuration, 1) * 100)}%` }}>
+                              {active.narrationAudio?.generationStatus === 'ready' ? 'Generated narration' : 'Narration'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="timeline-track">
+                          <span className="timeline-track-label">Subtitles</span>
+                          <div className="timeline-lane">
+                            {(active.subtitles || []).map((subtitle, index) => (
+                              <span
+                                key={`${subtitle.startTime}-${index}`}
+                                className="timeline-caption"
+                                style={{
+                                  left: `${subtitle.startTime / Math.max(active.duration, 1) * 100}%`,
+                                  width: `${Math.max(8, (subtitle.endTime - subtitle.startTime) / active.duration * 100)}%`,
+                                }}
+                                title={subtitle.text}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        {active.elements.map((element) => (
+                          <div className="timeline-track" key={element.id}>
+                            <span className="timeline-track-label">{element.label}</span>
+                            <div className="timeline-lane">
+                              {element.animations.map((animation, index) => (
+                                <span
+                                  key={`${element.id}-${index}`}
+                                  className="timeline-keyframe"
+                                  style={{
+                                    left: `${animation.delay / Math.max(activePlaybackDuration, 1) * 100}%`,
+                                    width: `${Math.max(4, animation.duration / Math.max(activePlaybackDuration, 1) * 100)}%`,
+                                  }}
+                                  title={`${animation.type} · ${animation.delay}ms to ${animation.delay + animation.duration}ms`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </>
                   )}
                 </div>

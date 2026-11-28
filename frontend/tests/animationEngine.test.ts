@@ -4,6 +4,7 @@ import {
   createAnimationTimeline,
   getAnimationFrames,
   getSceneAnimationDuration,
+  getSceneTransition,
   getTimelineProgress,
   SceneTransitionManager,
   type AnimationTarget,
@@ -61,8 +62,10 @@ function mockAnimation() {
   let playCount = 0;
   let pauseCount = 0;
   let cancelCount = 0;
+  let currentTime = 240;
   const animation = {
-    get currentTime() { return 240; },
+    get currentTime() { return currentTime; },
+    set currentTime(value: number | null) { currentTime = value ?? 0; },
     play() { playCount += 1; },
     pause() { pauseCount += 1; },
     cancel() { cancelCount += 1; },
@@ -85,6 +88,22 @@ test('builds a stable, JSON-driven timeline including sequential delays', () => 
   ]);
   expect(timeline.map(({ instruction: item }) => item.delay)).toEqual([0, 150, 250, 700]);
   expect(getSceneAnimationDuration(sceneFixture())).toBe(900);
+});
+
+test('scene transitions never leave the full canvas hidden', () => {
+  const scene = sceneFixture();
+  scene.transition = instruction('fade-out', 0, 1);
+
+  expect(getSceneTransition(scene)).toEqual({
+    type: 'fade-in',
+    duration: 400,
+    delay: 0,
+    direction: 'up',
+    distance: 0,
+    loop: false,
+  });
+  scene.transition = instruction('slide-in');
+  expect(getSceneTransition(scene)).toBe(scene.transition);
 });
 
 test('maps visual animation types to Web Animations API keyframes', () => {
@@ -130,6 +149,21 @@ test('animation registry pauses, resumes without replacement, and restores SVG s
   registry.dispose();
   expect(mock.cancelCount).toBe(1);
   expect(target.style.strokeDasharray).toBe('original');
+});
+
+test('animation registry seeks to the playback timeline', () => {
+  const mock = mockAnimation();
+  const target: AnimationTarget = {
+    style: { strokeDasharray: '' },
+    animate: () => mock.animation,
+  };
+  const registry = new AnimationRegistry(target, [instruction('slide-in', 200, 500)], false);
+
+  registry.play();
+  registry.seek(650);
+
+  expect(mock.animation.currentTime).toBe(650);
+  registry.dispose();
 });
 
 test('reduced motion prevents Web Animations API instances from being created', () => {

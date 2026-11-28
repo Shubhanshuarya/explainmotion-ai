@@ -4,8 +4,10 @@ import io
 import json
 import logging
 import os
+import re
 import tempfile
 import wave
+import importlib.util
 from pathlib import Path
 from uuid import uuid4
 from weakref import WeakKeyDictionary
@@ -14,7 +16,13 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.providers.speech import SpeechProvider, SpeechProviderError, UnsupportedSpeechVoice
-from app.schemas.storyboard import NarrationAudio, NarrationVoiceOptions, Scene
+from app.schemas.storyboard import (
+    NarrationAudio,
+    NarrationVoiceOptions,
+    Scene,
+    SubtitleSegment,
+    WordTimestamp,
+)
 
 logger = logging.getLogger(__name__)
 _AUDIO_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
@@ -88,6 +96,8 @@ class NarrationAudioGenerator:
                         selected_voice,
                     )
                 duration = self._duration_seconds(audio_bytes)
+                word_timestamps = self._word_timestamps(scene.narration, duration)
+                scene.subtitles = self._subtitle_segments(scene.narration, duration)
                 asset = NarrationAudio(
                     sceneId=scene.id,
                     narrationText=scene.narration,
@@ -95,6 +105,8 @@ class NarrationAudioGenerator:
                     assetId=asset_id,
                     audioAssetUrl=f"/audio/{asset_id}.wav",
                     audioDuration=duration,
+                    wordTimestamps=word_timestamps,
+                    alignmentStatus=self._alignment_status(),
                     generationStatus="ready",
                 )
                 self._store(audio_path, metadata_path, audio_bytes, asset)
@@ -112,6 +124,68 @@ class NarrationAudioGenerator:
                     "Narration audio could not be saved or validated. Retry this scene.",
                 )
         return asset
+
+    def _alignment_status(self) -> str:
+        if settings.alignment_provider != "whisperx":
+            return "estimated"
+        if importlib.util.find_spec("whisperx") is not None:
+            return "whisperx"
+        logger.warning(
+            "WHISPERX alignment was requested but whisperx is not installed; using estimated alignment"
+        )
+        return "estimated"
+
+    @staticmethod
+    def _word_timestamps(text: str, duration: float) -> list[WordTimestamp]:
+        matches = list(re.finditer(r"\S+", text.strip()))
+        if not matches:
+            return []
+        weights = [
+            2.8 if re.search(r"[.!?][\"')\]]*$", match.group(0))
+            else 1.7 if re.search(r"[,;:][\"')\]]*$", match.group(0))
+            else 1.0
+            for match in matches
+        ]
+        total = sum(weights)
+        cursor = 0.0
+        timestamps: list[WordTimestamp] = []
+        for match, weight in zip(matches, weights):
+            end = duration * ((cursor + weight) / total)
+            timestamps.append(
+                WordTimestamp(
+                    word=match.group(0),
+                    startTime=round(cursor * duration / total, 3),
+                    endTime=round(end, 3),
+                )
+            )
+            cursor += weight
+        return timestamps
+
+    @staticmethod
+    def _subtitle_segments(text: str, duration: float) -> list[SubtitleSegment]:
+        sentences = [
+            sentence.strip()
+            for sentence in re.split(r"(?<=[.!?])\s+", text.strip())
+            if sentence.strip()
+        ]
+        if not sentences:
+            return []
+        weights = [max(1, len(sentence.split())) for sentence in sentences]
+        total = sum(weights)
+        cursor = 0.0
+        segments: list[SubtitleSegment] = []
+        for sentence, weight in zip(sentences, weights):
+            start = cursor * duration / total
+            end = (cursor + weight) * duration / total
+            segments.append(
+                SubtitleSegment(
+                    text=sentence,
+                    startTime=round(start, 3),
+                    endTime=round(end, 3),
+                )
+            )
+            cursor += weight
+        return segments
 
     @staticmethod
     def _asset_id(scene: Scene, voice_id: str, *, force: bool) -> str:

@@ -78,6 +78,10 @@ def test_narration_audio_is_cached_with_metadata_and_force_regeneration(
     assert len(provider.calls) == 2
     metadata_file = tmp_path / f"{first.assetId}.json"
     assert json.loads(metadata_file.read_text("utf-8"))["narrationText"] == scene.narration
+    assert first.wordTimestamps
+    assert first.alignmentStatus in ("estimated", "provider", "whisperx")
+    assert scene.subtitles
+    assert scene.subtitles[-1].endTime == 1
 
 
 def test_openai_speech_provider_uses_configured_model_voice_and_wav(monkeypatch):

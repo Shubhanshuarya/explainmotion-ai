@@ -53,7 +53,15 @@ class OpenAIResponseError(OpenAIProviderError):
     pass
 
 
+class OpenAIInvalidStructuredOutputError(OpenAIResponseError):
+    pass
+
+
 class OpenAIServiceError(OpenAIProviderError):
+    pass
+
+
+class OpenAIAuthenticationError(OpenAIProviderError):
     pass
 
 
@@ -82,58 +90,103 @@ class OpenAILLM:
             settings.llm_model,
             output_model.__name__,
         )
-        try:
-            response = await self.client.responses.parse(
-                model=settings.llm_model,
-                instructions=instructions,
-                input=input_text,
-                text_format=output_model,
-                store=False,
-            )
-        except RateLimitError as exc:
-            error_code = get_openai_error_code(exc)
-            request_id = getattr(exc, "request_id", None)
-            if error_code in _QUOTA_ERROR_CODES:
+        correction = (
+            "\n\nOutput correction: Correct the prior validation error and return only "
+            "valid data conforming to the supplied schema. Preserve declared IDs and "
+            "ensure every reference resolves to an object in the response. Keep "
+            "positions and frame ranges within the supplied constraints. For storyboard "
+            "outputs, connection sourceId and targetId must match element IDs in the "
+            "same scene, and scene order values must be sequential starting at 1."
+        )
+        last_validation_error: ValidationError | None = None
+
+        for attempt in range(2):
+            attempt_instructions = instructions + correction if attempt else instructions
+            try:
+                response = await self.client.responses.parse(
+                    model=settings.llm_model,
+                    instructions=attempt_instructions,
+                    input=input_text,
+                    text_format=output_model,
+                    store=False,
+                )
+            except RateLimitError as exc:
+                error_code = get_openai_error_code(exc)
+                request_id = getattr(exc, "request_id", None)
+                if error_code in _QUOTA_ERROR_CODES:
+                    logger.warning(
+                        "OpenAI project quota unavailable; error_code=%s request_id=%s",
+                        error_code,
+                        request_id,
+                    )
+                    raise OpenAIQuotaError(
+                        "OpenAI API quota is exhausted. Check the project's billing and usage limits."
+                    ) from exc
+                retry_after = exc.response.headers.get("retry-after")
                 logger.warning(
-                    "OpenAI project quota unavailable; error_code=%s request_id=%s",
+                    "OpenAI request rate limited; error_code=%s retry_after=%s request_id=%s",
                     error_code,
+                    retry_after,
                     request_id,
                 )
-                raise OpenAIQuotaError(
-                    "OpenAI API quota is exhausted. Check the project's billing and usage limits."
+                raise OpenAIRateLimitError(
+                    "The OpenAI provider is temporarily rate limited.",
+                    retry_after=retry_after,
                 ) from exc
-            retry_after = exc.response.headers.get("retry-after")
-            logger.warning(
-                "OpenAI request rate limited; error_code=%s retry_after=%s request_id=%s",
-                error_code,
-                retry_after,
-                request_id,
-            )
-            raise OpenAIRateLimitError(
-                "The OpenAI provider is temporarily rate limited.",
-                retry_after=retry_after,
-            ) from exc
-        except (APITimeoutError, APIConnectionError, APIStatusError) as exc:
-            self._log_failure(exc)
-            raise OpenAIServiceError(
-                "The OpenAI provider could not complete the request."
-            ) from exc
-        except (OpenAIError, ValidationError) as exc:
-            self._log_failure(exc)
-            raise OpenAIResponseError(
-                "The OpenAI provider returned an invalid structured response."
-            ) from exc
+            except APIStatusError as exc:
+                status_code = exc.status_code
+                request_id = getattr(exc, "request_id", None)
+                logger.warning(
+                    "OpenAI API status error; status=%s request_id=%s",
+                    status_code,
+                    request_id,
+                )
+                if status_code in (401, 403):
+                    raise OpenAIAuthenticationError(
+                        "The OpenAI API key was rejected."
+                    ) from exc
+                if status_code in (400, 422):
+                    raise OpenAIResponseError(
+                        "The OpenAI provider rejected the structured response schema."
+                    ) from exc
+                raise OpenAIServiceError(
+                    "OpenAI is temporarily unavailable."
+                ) from exc
+            except (APITimeoutError, APIConnectionError) as exc:
+                self._log_failure(exc)
+                raise OpenAIServiceError(
+                    "The OpenAI provider could not complete the request."
+                ) from exc
+            except ValidationError as exc:
+                last_validation_error = exc
+                self._log_failure(exc)
+                logger.warning(
+                    "OpenAI structured output validation failed; attempt=%s/%s errors=%s",
+                    attempt + 1,
+                    2,
+                    exc.errors(include_url=False),
+                )
+                continue
+            except OpenAIError as exc:
+                self._log_failure(exc)
+                raise OpenAIInvalidStructuredOutputError(
+                    "The OpenAI provider returned an invalid structured response."
+                ) from exc
 
-        parsed = response.output_parsed
-        if not isinstance(parsed, output_model):
+            parsed = response.output_parsed
+            if isinstance(parsed, output_model):
+                return cast(T, parsed)
             logger.warning(
                 "OpenAI structured response contained no parsed output; schema=%s",
                 output_model.__name__,
             )
-            raise OpenAIResponseError(
+            raise OpenAIInvalidStructuredOutputError(
                 "The OpenAI provider returned no valid structured output."
             )
-        return cast(T, parsed)
+
+        raise OpenAIInvalidStructuredOutputError(
+            "The OpenAI provider returned an invalid structured response after retry."
+        ) from last_validation_error
 
     @staticmethod
     def _log_failure(error: Exception) -> None:

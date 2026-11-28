@@ -25,7 +25,7 @@ class Settings(BaseSettings):
         default=2, ge=0, le=5, validation_alias="OPENAI_MAX_RETRIES"
     )
     openai_image_model: str = Field(
-        default="gpt-image-1",
+        default="gpt-image-1.5",
         validation_alias="OPENAI_IMAGE_MODEL",
     )
     openai_image_quality: Literal["low", "medium", "high", "auto"] = Field(
@@ -53,6 +53,14 @@ class Settings(BaseSettings):
         validation_alias="VISUAL_ASSET_DIR",
     )
     frontend_origin: str = "http://localhost:5173"
+    alignment_provider: Literal["estimated", "whisperx"] = Field(
+        default="estimated",
+        validation_alias="ALIGNMENT_PROVIDER",
+    )
+    whisperx_model: str = Field(
+        default="small",
+        validation_alias="WHISPERX_MODEL",
+    )
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
 settings = Settings()

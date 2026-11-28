@@ -1,7 +1,10 @@
-STORYBOARD_STAGES = (
-    "Understanding the user's goal",
-    "Planning the execution steps",
-    "Selecting and calling tools",
-    "Evaluating the results",
-    "Delivering the final response",
+STORYBOARD_GUIDELINES = (
+    "Understand the user's goal",
+    "Plan the execution steps",
+    "Select and call the relevant tools",
+    "Evaluate the results",
+    "Deliver the final response",
 )
+
+# Backward-compatible name for existing integrations and tests.
+STORYBOARD_STAGES = STORYBOARD_GUIDELINES

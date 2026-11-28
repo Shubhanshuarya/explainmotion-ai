@@ -12,6 +12,20 @@ export type AnimationTrack = {
   order: number;
 };
 
+export function getSceneTransition(scene: Scene): AnimationInstruction {
+  if (scene.transition.type === 'fade-in' || scene.transition.type === 'slide-in') {
+    return scene.transition;
+  }
+  return {
+    type: 'fade-in',
+    duration: 400,
+    delay: 0,
+    direction: 'up',
+    distance: 0,
+    loop: false,
+  };
+}
+
 function tracksFor(
   targetId: string,
   instructions: AnimationInstruction[],
@@ -124,11 +138,39 @@ export function getAnimationFrames(
         { opacity: 0, strokeDashoffset: -length, offset: 1 },
       ];
     }
+    case 'bounce':
+      return [
+        { transform: 'translate3d(0, 0, 0)', offset: 0 },
+        { transform: 'translate3d(0, -12px, 0)', offset: 0.45 },
+        { transform: 'translate3d(0, 0, 0)', offset: 1 },
+      ];
+    case 'float':
+      return [
+        { transform: 'translate3d(0, 4px, 0)' },
+        { transform: 'translate3d(0, -6px, 0)' },
+        { transform: 'translate3d(0, 4px, 0)' },
+      ];
+    case 'reveal':
+      return [
+        { opacity: 0, clipPath: 'inset(0 100% 0 0)' },
+        { opacity: 1, clipPath: 'inset(0 0 0 0)' },
+      ];
+    case 'rotate':
+      return [
+        { transform: 'rotate(0deg)' },
+        { transform: 'rotate(360deg)' },
+      ];
+    case 'follow-path':
+      return [
+        { offsetDistance: '0%' },
+        { offsetDistance: '100%' },
+      ];
   }
 }
 
 export class AnimationRegistry {
   private animations: Animation[] = [];
+  private timedAnimations: Animation[] = [];
   private readonly originalDasharray: string;
   private readonly target: AnimationTarget;
   private readonly instructions: AnimationInstruction[];
@@ -159,10 +201,17 @@ export class AnimationRegistry {
           fill: 'both',
         });
         animation.pause();
+        this.timedAnimations.push(animation);
         return [animation];
       });
     }
     this.animations.forEach((animation) => animation.play());
+  }
+
+  seek(elapsedMilliseconds: number): void {
+    this.timedAnimations.forEach((animation) => {
+      animation.currentTime = Math.max(0, elapsedMilliseconds);
+    });
   }
 
   pause(): void {
@@ -172,6 +221,7 @@ export class AnimationRegistry {
   dispose(): void {
     this.animations.forEach((animation) => animation.cancel());
     this.animations = [];
+    this.timedAnimations = [];
     this.target.style.strokeDasharray = this.originalDasharray;
   }
 }

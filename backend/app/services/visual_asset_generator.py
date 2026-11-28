@@ -9,6 +9,7 @@ from pathlib import Path
 from weakref import WeakKeyDictionary
 
 from openai import (
+    APIStatusError,
     AsyncOpenAI,
     OpenAIError,
     RateLimitError,
@@ -83,6 +84,34 @@ class VisualAssetGenerator:
                     "The image provider is rate limited",
                     public_message="The image provider is temporarily rate limited.",
                 ) from exc
+            except APIStatusError as exc:
+                self._log_failure(exc)
+                if exc.status_code in (401, 403):
+                    raise VisualAssetError(
+                        "OpenAI image authentication failed",
+                        public_message="OpenAI illustration generation is not authorized. Check OPENAI_API_KEY.",
+                    ) from exc
+                if exc.status_code == 400:
+                    try:
+                        response = await self.client.images.generate(
+                            model="gpt-image-1.5",
+                            prompt=prompt,
+                            n=1,
+                            size=settings.openai_image_size,
+                            quality=settings.openai_image_quality,
+                            output_format="png",
+                        )
+                    except (RateLimitError, APIStatusError, OpenAIError) as fallback_error:
+                        self._log_failure(fallback_error)
+                        raise VisualAssetError(
+                            "OpenAI image request remained invalid after fallback",
+                            public_message="OpenAI could not generate this illustration with the configured image settings.",
+                        ) from fallback_error
+                else:
+                    raise VisualAssetError(
+                        "The image provider returned an API error",
+                        public_message="The image provider returned an API error. Retry this scene.",
+                    ) from exc
             except OpenAIError as exc:
                 self._log_failure(exc)
                 raise VisualAssetError("The image provider could not complete the request.") from exc
@@ -136,7 +165,10 @@ class VisualAssetGenerator:
     @staticmethod
     def _log_failure(error: Exception) -> None:
         logger.warning(
-            "Image generation request failed; error_type=%s request_id=%s",
+            "Image generation request failed; error_type=%s request_id=%s status_code=%s message=%s body=%s",
             type(error).__name__,
             getattr(error, "request_id", None),
+            getattr(error, "status_code", None),
+            str(error),
+            getattr(error, "body", None),
         )

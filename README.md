@@ -4,16 +4,22 @@ ExplainMotion turns technical source text into an editable, narrated storyboard 
 
 ## Features
 
-- Generate topic-aware storyboards in a consistent five-stage sequence: understanding the goal, planning steps, selecting/calling tools, evaluating results, and delivering the response. Scene details and visuals remain grounded in the source.
+- Generate topic-aware storyboards with a scene count driven by source complexity and requested duration. Use understanding, planning, tool selection, evaluation, and delivery as a creation guideline rather than forcing exactly five scenes. Scene details and animations remain grounded in the source.
 - Edit scene titles, narration, visual descriptions, and timing; regenerate an individual scene.
 - Preview scene-by-scene or play the full storyboard with pause, resume, restart, navigation, and progress.
 - Compose source-grounded illustrations with editable diagram labels, annotations, SVG connectors, and independently animated scene elements.
 - Select process-flow, architecture, data-flow, timeline, comparison, and sequence-diagram compositions from each scene's visual type.
 - Cache scene illustrations by prompt and image settings; regenerate an illustration without regenerating the storyboard.
 - Generate and store OpenAI narration audio per scene, select from supported voices, regenerate one scene, preview audio, and control playback, mute, and volume. Browser speech synthesis remains available when generated narration is unavailable.
-- Respect the operating system's reduced-motion preference.
+- Respect the operating system's reduced-motion preference in preview; exports retain the authored animation.
+- Maintain a master animation timeline and expose storyboard validation/timeline APIs.
+- Plan object-level scene motion from narration, assets, visual style, and relationships using structured LLM output where available; invalid or unavailable plans fall back to deterministic motion.
+- Render preview and MP4 from the same deterministic Remotion composition; convert MP4 to GIF with FFmpeg.
+- Run a LangGraph agent pipeline for understanding, storyboard, decomposition, animation, alignment, validation, and delivery.
+- Use a validated, JSON-only frame animation specification with move, scale, rotate, fade, reveal, draw, pulse, and follow-path actions.
+- Edit camera, keyframe, layer, subtitle, character, and sound settings in the storyboard editor.
 
-Demo mode is deterministic, uses SVG-only visuals, and does not call an LLM or image API. Generated image files are stored under the configured backend asset directory and served by FastAPI. MP4 export, accounts, collaboration, and persistent projects are not implemented.
+Demo mode is deterministic, uses SVG-only visuals, and does not call an LLM or image API. Generated image files are stored under the configured backend asset directory and served by FastAPI. Remotion renders MP4 exports using the same frame composition as the preview. Rendering requires Node.js, installed frontend dependencies, and a Remotion-compatible browser; GIF conversion additionally requires FFmpeg. Accounts, collaboration, and persistent projects are not implemented.
 
 ## Requirements
 
@@ -110,8 +116,11 @@ frontend/
   src/
     App.tsx                         Editor, narration, and playback state
     audioPlayback.ts                Generated audio and scene-clock synchronization
-    SceneRenderer.tsx               SVG/HTML scene renderer and reduced-motion handling
-    animationEngine.ts              JSON-driven timeline, WAAPI registry, and scene cleanup
+    RemotionStoryboard.tsx          Shared frame-based preview/export composition
+    frameAnimationEngine.ts         Validated deterministic frame animation registry
+    remotion/entry.tsx              Remotion composition registry for server rendering
+    SceneRenderer.tsx               Legacy SVG/HTML renderer and reduced-motion handling
+    animationEngine.ts              Legacy WAAPI registry and scene cleanup
     playbackController.ts           Pause/resume/restart state and progress tracking
     api.ts                          Backend requests
     types.ts                        Frontend storyboard types
@@ -148,6 +157,9 @@ FastAPI's interactive API documentation is available at `http://localhost:8000/d
 | `POST` | `/api/scenes/visual/regenerate` | Regenerate only a scene's illustration |
 | `GET` | `/api/narration/voices` | List voices available for the configured speech model |
 | `POST` | `/api/scenes/narration/regenerate` | Regenerate audio for one scene and selected voice |
+| `POST` | `/api/storyboards/validate` | Validate scene durations, narration, subtitles, and animation bounds |
+| `POST` | `/api/storyboards/timeline` | Build the unified master animation timeline |
+| `POST` | `/api/exports/render` | Render MP4 with Remotion or convert it to GIF with FFmpeg |
 | `GET` | `/assets/{assetId}.png` | Fetch a cached generated illustration |
 | `GET` | `/audio/{assetId}.wav` | Fetch generated scene narration |
 
