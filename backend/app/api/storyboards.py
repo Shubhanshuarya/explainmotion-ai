@@ -609,6 +609,46 @@ async def generate_full_video_endpoint(request: FullVideoRequest):
     return {"resultId": result_id, **manifest}
 
 
+class PresenterImageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Optional: draw from this text instead of the saved script (e.g. an unsaved edit).
+    presenter: str | None = Field(default=None, max_length=900)
+    setting: str | None = Field(default=None, max_length=900)
+
+
+@router.post("/results/{result_id}/full-video/presenter-image")
+async def redraw_full_video_presenter(result_id: str, request: PresenterImageRequest):
+    """GPT image only (small cost, no Gemini call): draw a new character reference for the single video."""
+    from types import SimpleNamespace
+
+    from app.providers.openai_json_llm import OpenAIJsonLLM
+    from app.services.presenter_image import ensure_presenter_image
+
+    raw = result_store.load_full_script(result_id)
+    if not raw:
+        raise HTTPException(status_code=409, detail="Generate the video script first.")
+    presenter = (request.presenter if request.presenter is not None else raw.get("presenter", "")).strip()
+    setting = request.setting if request.setting is not None else raw.get("setting", "")
+    if not presenter:
+        raise HTTPException(status_code=422, detail="Describe the character first.")
+    try:
+        client = OpenAIJsonLLM().client
+    except OpenAIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    path = await ensure_presenter_image(
+        SimpleNamespace(
+            resultId=result_id, presenter=presenter, setting=setting,
+            animated=True, image_name="full_video_presenter.png",
+        ),
+        client,
+        force=True,
+    )
+    if path is None:
+        raise HTTPException(status_code=502, detail="Could not draw the character. Try again.")
+    return {"presenterImage": f"/results/{result_id}/full_video_presenter.png?v={int(path.stat().st_mtime)}"}
+
+
 @router.post("/results/{result_id}/full-video/merge")
 async def merge_full_video(result_id: str):
     """Free: join the separate parts of an already generated video into one file. No Gemini call is made."""

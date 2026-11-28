@@ -75,6 +75,10 @@ export const generateFullVideo = (storyboard: Storyboard, quality: 'draft' | 'fi
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ storyboard, quality }),
   });
+export const redrawPresenterImage = (id: string, presenter: string, setting: string) => call<{ presenterImage: string }>(
+  `/api/results/${encodeURIComponent(id)}/full-video/presenter-image`,
+  { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ presenter, setting }) },
+);
 export const generateMasterScript = (id: string, storyboard: Storyboard) => call<MasterScript>(
   `/api/results/${encodeURIComponent(id)}/script/generate`,
   { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ storyboard }) },

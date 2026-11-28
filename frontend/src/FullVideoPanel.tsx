@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Clapperboard, FileText, Film, Info, Link2, Loader2, Save } from 'lucide-react';
-import { generateFullScript, generateFullVideo, getAssetUrl, getVideoConfig, mergeFullVideo, saveFullScript } from './api';
+import { Clapperboard, FileText, Film, Info, Link2, Loader2, Palette, Save } from 'lucide-react';
+import { generateFullScript, generateFullVideo, getAssetUrl, getVideoConfig, mergeFullVideo, redrawPresenterImage, saveFullScript } from './api';
 import { PartsPlayer } from './PartsPlayer';
 import { MAX_SECONDS, MIN_SECONDS, splitFor } from './videoPlan';
 import type { FullScript, FullVideoManifest, Storyboard } from './types';
@@ -35,6 +35,8 @@ export function FullVideoPanel({
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [newImage, setNewImage] = useState<string | null>(null);
   const [model, setModel] = useState('');
 
   useEffect(() => {
@@ -109,6 +111,20 @@ export function FullVideoPanel({
       setError(cause instanceof Error ? cause.message : 'Could not join the videos.');
     } finally {
       setJoining(false);
+    }
+  }
+
+  async function redrawCharacter() {
+    if (!board.resultId || !script) return;
+    setDrawing(true);
+    setError('');
+    try {
+      const { presenterImage } = await redrawPresenterImage(board.resultId, script.presenter, script.setting);
+      setNewImage(presenterImage);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not draw the character.');
+    } finally {
+      setDrawing(false);
     }
   }
 
@@ -198,7 +214,19 @@ export function FullVideoPanel({
             <details className="fold">
               <summary>Character, setting and production bible</summary>
               <div className="fold-body">
-                <div><label className="f-label">Character</label><textarea className="f-area" rows={4} value={script.presenter} onChange={(event) => edit({ presenter: event.target.value })} /></div>
+                <div>
+                  <label className="f-label">Character</label>
+                  <textarea className="f-area" rows={4} value={script.presenter} onChange={(event) => edit({ presenter: event.target.value })} />
+                  <div className="presenter-ref" style={{ marginTop: 8 }}>
+                    {(newImage || video?.presenterImage) && <img src={getAssetUrl(newImage || video?.presenterImage || '')} alt="Character reference" />}
+                    <div className="f-group" style={{ gap: 6 }}>
+                      <button className="btn btn-soft btn-sm" disabled={drawing || !script.presenter.trim()} onClick={redrawCharacter}>
+                        {drawing ? <Loader2 className="spin" size={13} /> : <Palette size={13} />} New character image
+                      </button>
+                      <small>Draws a fresh picture from the text above (a small GPT image cost, no Gemini). The next video uses it. Editing the character text also redraws it automatically.</small>
+                    </div>
+                  </div>
+                </div>
                 <div><label className="f-label">Setting</label><textarea className="f-area" rows={3} value={script.setting} onChange={(event) => edit({ setting: event.target.value })} /></div>
                 <div><label className="f-label">Continuity <small>added to every Gemini call</small></label><textarea className="f-area" rows={4} value={script.continuity} onChange={(event) => edit({ continuity: event.target.value })} /></div>
                 <div><label className="f-label">Production bible</label><textarea className="f-area mono" rows={10} value={script.bible} onChange={(event) => edit({ bible: event.target.value })} /></div>

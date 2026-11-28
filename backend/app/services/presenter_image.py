@@ -1,5 +1,6 @@
 """One reference image of the presenter, drawn by GPT and reused for every scene's video."""
 import base64
+import hashlib
 import logging
 from pathlib import Path
 
@@ -30,13 +31,31 @@ def build_image_prompt(storyboard) -> str:
     )
 
 
-async def ensure_presenter_image(storyboard, client) -> Path | None:
-    """Return the saved reference image, drawing it with GPT on first use. None if it cannot be made."""
+def _signature(storyboard) -> str:
+    """Fingerprint of everything the picture is drawn from, so an edited character gets a new picture."""
+    return hashlib.sha256(build_image_prompt(storyboard).encode("utf-8")).hexdigest()
+
+
+def _sig_path(path: Path) -> Path:
+    return path.with_suffix(".sig")
+
+
+async def ensure_presenter_image(storyboard, client, force: bool = False) -> Path | None:
+    """Return the reference image, drawing it with GPT when it is missing, out of date or `force` is set.
+
+    "Out of date" means the character or setting text changed since the image was drawn (or the image predates
+    this check), so editing the character really changes the character. None if it cannot be made.
+    """
     path = presenter_image_path(storyboard)
     if path is None or not storyboard.presenter.strip() or client is None:
         return None
-    if path.is_file() and path.stat().st_size > 0:
-        return path
+    signature = _signature(storyboard)
+    if not force and path.is_file() and path.stat().st_size > 0:
+        try:
+            if _sig_path(path).read_text(encoding="utf-8").strip() == signature:
+                return path
+        except OSError:
+            pass  # no fingerprint: drawn before this check existed, so draw it again from the current text
     try:
         response = await client.images.generate(
             model=settings.openai_image_model,
@@ -47,6 +66,7 @@ async def ensure_presenter_image(storyboard, client) -> Path | None:
             output_format="png",
         )
         path.write_bytes(base64.b64decode(response.data[0].b64_json))
+        _sig_path(path).write_text(signature, encoding="utf-8")
         return path
     except Exception as exc:  # the video can still be made without a reference image
         logger.warning("Presenter reference image failed; error_type=%s", type(exc).__name__)
