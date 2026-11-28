@@ -438,6 +438,40 @@ async def merge_scene_videos(result_id: str, request: SceneMergeRequest):
     return {"resultId": result_id, **merged}
 
 
+class SceneScriptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    storyboard: Storyboard
+    sceneId: str
+
+
+@router.post("/scenes/script/generate")
+async def generate_scene_script(request: SceneScriptRequest):
+    """GPT writes the video production prompt for ONE scene and saves it with the lesson. No video is generated."""
+    from app.providers.openai_json_llm import OpenAIJsonLLM
+    from app.services.master_script import write_scene_script
+
+    scene = next((s for s in request.storyboard.scenes if s.id == request.sceneId), None)
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    try:
+        result_id = _ensure_result(request.storyboard)
+        master = await write_scene_script(request.storyboard, scene, OpenAIJsonLLM())
+    except OpenAIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail="OPENAI_API_KEY is not configured.") from exc
+    except OpenAIQuotaError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except OpenAIAuthenticationError as exc:
+        raise HTTPException(status_code=401, detail="The OpenAI API key was rejected.") from exc
+    except OpenAIRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="The AI provider is temporarily rate limited.") from exc
+    except OpenAIServiceError as exc:
+        raise HTTPException(status_code=503, detail="OpenAI is temporarily unavailable. Retry shortly.") from exc
+    except OpenAIProviderError as exc:
+        raise HTTPException(status_code=502, detail="GPT could not write the script for this scene.") from exc
+    return {"resultId": result_id, "script": master}
+
+
 @router.post("/results/{result_id}/script/generate")
 async def generate_master_script_endpoint(result_id: str, request: ScriptRequest):
     from app.providers.openai_json_llm import OpenAIJsonLLM

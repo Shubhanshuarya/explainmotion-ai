@@ -406,3 +406,12 @@ details.fold > summary { font-size: 14px; padding: 14px 16px; }
 
 .outline-bar p { flex: 1 1 240px; }
 .outline-bar .row { margin-left: auto; }
+
+/* ---------- per-scene AI video, inside the scene editor ---------- */
+.scene-video { border: 1.5px solid var(--em-line); border-radius: 16px; padding: 18px; background: var(--em-field); display: grid; gap: 14px; }
+.scene-video-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.scene-video label { margin: 0; }
+.x-fields .scene-video textarea.mono-area, .scene-video textarea.mono-area { width: 100%; font: 12.5px/1.55 'DM Mono', ui-monospace, monospace; border: 1.5px solid var(--em-line); border-radius: 11px; padding: 11px 13px; background: #fff; resize: vertical; min-height: 70px; color: var(--em-ink); }
+.scene-video textarea:disabled { background: var(--em-soft); color: var(--em-muted); }
+.scene-join { margin-top: 20px; }
+.scene-join h2 { margin: 0; }

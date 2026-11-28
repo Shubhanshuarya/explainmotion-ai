@@ -96,3 +96,36 @@ def to_markdown(script: MasterScript, title: str) -> str:
         parts += [f"\n## Scene {i}: {sc.title} ({sc.clipSeconds}s)\n", "**Spoken script**\n", f"> {sc.spokenScript}\n",
                   "**Visual production prompt**\n", sc.visualPrompt]
     return "\n".join(parts) + "\n"
+
+
+async def write_scene_script(storyboard: Storyboard, scene, llm) -> dict:
+    """Write (or rewrite) the video production prompt of ONE scene and save it in the lesson's script file.
+
+    Other scenes' prompts, the bible and the continuity text are kept exactly as they are. Uses the existing bible
+    and continuity when the lesson has them, so a scene written on its own still matches the others.
+    """
+    from app.services import result_store
+    from app.services.scene_video_service import video_script
+
+    existing = (result_store.load_script(storyboard.resultId) if storyboard.resultId else None) or {}
+    bible, continuity = existing.get("bible", ""), existing.get("continuity", "")
+    seconds = clip_seconds_for(scene)
+    service = SceneVideoService(llm=llm, generator=object())  # prompt writing only; never touches the video model
+    prompt = await service.write_prompt(storyboard, scene, seconds, bible=bible, continuity=continuity)
+    entry = {
+        "sceneId": scene.id, "title": scene.title, "clipSeconds": seconds,
+        "spokenScript": video_script(scene), "visualPrompt": prompt,
+    }
+    by_id = {e["sceneId"]: e for e in existing.get("scenes", [])}
+    by_id[scene.id] = entry
+    order = [s.id for s in storyboard.scenes]
+    scenes = [by_id[i] for i in order if i in by_id] + [e for i, e in by_id.items() if i not in order]
+    master = MasterScript(
+        overview=existing.get("overview", ""), continuity=continuity, bible=bible, scenes=scenes,
+        generatedAt=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+    data = master.model_dump(mode="json")
+    if storyboard.resultId:
+        result_store.save_script(storyboard.resultId, data)
+        result_store.save_script_markdown(storyboard.resultId, to_markdown(master, storyboard.title))
+    return data

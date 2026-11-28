@@ -22,10 +22,10 @@ type Props = {
 };
 
 const TABS: { id: Tab; label: string; icon: ReactNode; intro: string; tag?: string }[] = [
+  { id: 'edit', label: 'Edit scenes', icon: <Pencil size={17} />, intro: 'Change what the narrator says or what appears on screen. For any scene you can also write a video script and generate its video. Changes save automatically.' },
+  { id: 'video', label: 'AI video', icon: <Film size={17} />, tag: 'paid', intro: 'Optional: make one animated video for the whole lesson with Gemini. It only runs when you click and confirm.' },
   { id: 'watch', label: 'Watch', icon: <Play size={17} />, intro: 'Play your scenes. Each scene explains one idea with a voice and captions.' },
-  { id: 'edit', label: 'Edit scenes', icon: <Pencil size={17} />, intro: 'Change what the narrator says or what appears on screen. Changes save automatically.' },
   { id: 'quiz', label: 'Quiz', icon: <HelpCircle size={17} />, intro: 'Check what was learned with a few simple questions about these scenes.' },
-  { id: 'video', label: 'AI video', icon: <Film size={17} />, tag: 'paid', intro: 'Optional: turn the scenes into a real animated video with Gemini. It only runs when you click and confirm.' },
 ];
 
 /** The finished lesson: one task per tab. */

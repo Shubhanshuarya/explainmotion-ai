@@ -37,7 +37,10 @@ import { Stepper, TopBar, type View } from './TopBar';
 import { FlowStep } from './FlowStep';
 import { OutlineEditor } from './OutlineEditor';
 import { QuizPanel } from './QuizPanel';
-import { VideoStudio } from './VideoStudio';
+import { FullVideoPanel } from './FullVideoPanel';
+import { SceneVideoPanel } from './SceneVideoPanel';
+import { SceneVideosJoin } from './SceneVideosJoin';
+import { SceneVideosProvider } from './SceneVideosContext';
 import { Library } from './Library';
 import type { FullScript, FullVideoManifest, MasterScript, Quiz } from './types';
 import { LessonEditor } from './LessonEditor';
@@ -99,7 +102,7 @@ export default function App() {
   const [board, setBoard] = useState<Storyboard | null>(null);
   const [outline, setOutline] = useState<Outline | null>(null);
   const [view, setView] = useState<View>('studio');
-  const [tab, setTab] = useState<Tab>('watch');
+  const [tab, setTab] = useState<Tab>('edit');
   const [viewKey, setViewKey] = useState(0);
   const [loadedVideos, setLoadedVideos] = useState<Record<string, string>>({});
   const [loadedPresenter, setLoadedPresenter] = useState<string | null>(null);
@@ -378,7 +381,7 @@ export default function App() {
     setOutline(null);
     setSource('');
     setError('');
-    setTab('watch');
+    setTab('edit');
     setViewKey((value) => value + 1);
     setLoadedVideos({});
     setLoadedPresenter(null);
@@ -408,7 +411,7 @@ export default function App() {
       setOutline(result.storyboard ? null : result.outline);
       setBoard(result.storyboard);
       if (result.storyboard?.scenes[0]) setSelected(result.storyboard.scenes[0].id);
-      setTab('watch');
+      setTab('edit');
       setView('studio');
     } catch (cause) {
       setError((cause as Error).message);
@@ -461,7 +464,7 @@ export default function App() {
       setOutline(null);
       const firstScene = generated.scenes[0];
       if (firstScene) setSelected(firstScene.id);
-      setTab('watch');
+      setTab('edit');
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -751,6 +754,7 @@ export default function App() {
 
 
   const editTab = board && (
+    <>
     <div className="x-edit">
       <div className="x-edit-list" role="list" aria-label="Scenes">
         {board.scenes.map((scene, index) => (
@@ -854,8 +858,13 @@ export default function App() {
             </div>
           )}
 
+          <div className="x-section">
+            <h3>AI video for this scene <small>write the script, then make the video</small></h3>
+            <SceneVideoPanel scene={active} />
+          </div>
+
           <details className="x-fold">
-            <summary><span>More options<small>length, AI video script</small></span></summary>
+            <summary><span>More options<small>length, short script</small></span></summary>
             <div className="x-fold-body">
                       <div className="duration-row">
                         <label>Scene length (seconds)</label>
@@ -1087,12 +1096,23 @@ export default function App() {
         </div>
       )}
     </div>
+    <SceneVideosJoin hasResult={Boolean(board.resultId)} />
+    </>
   );
 
   const studioBody = view === 'library'
     ? <Library onOpen={openResult} />
     : board
       ? (
+        <SceneVideosProvider
+          key={`scene-videos-${viewKey}`}
+          board={board}
+          initialVideos={loadedVideos}
+          initialPresenter={loadedPresenter}
+          initialMerged={loadedSceneMerged}
+          initialMaster={loadedMaster}
+          onResultId={adoptResultId}
+        >
         <LessonView
           board={board}
           tab={tab}
@@ -1107,22 +1127,18 @@ export default function App() {
           edit={editTab}
           quiz={<QuizPanel key={`quiz-${viewKey}`} board={board} initialQuiz={loadedQuiz} onResultId={adoptResultId} />}
           video={(
-            <VideoStudio
-              key={`studio-${viewKey}`}
+            <FullVideoPanel
+              key={`full-${viewKey}`}
               board={board}
-              active={active}
-              loadedVideos={loadedVideos}
-              loadedPresenter={loadedPresenter}
-              loadedMaster={loadedMaster}
-              loadedScript={loadedScript}
-              loadedVideo={loadedVideo}
-              loadedSceneMerged={loadedSceneMerged}
+              initialScript={loadedScript}
+              initialVideo={loadedVideo}
               seconds={duration}
               onSecondsChange={setDuration}
               onResultId={adoptResultId}
             />
           )}
         />
+        </SceneVideosProvider>
       )
       : outline
         ? (

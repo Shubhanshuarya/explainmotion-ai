@@ -98,3 +98,5 @@ export const mergeSceneVideos = (id: string, sceneIds: string[]) =>
     `/api/results/${encodeURIComponent(id)}/scene-videos/merge`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sceneIds }) },
   );
+export const generateSceneScript = (storyboard: Storyboard, sceneId: string) =>
+  request<{ resultId: string; script: MasterScript }>('/api/scenes/script/generate', { storyboard, sceneId });
